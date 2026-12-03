@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+
+# The kernel opens its console as stdin/stdout/stderr for PID 1.
+busybox mount -t proc proc /proc
+os=$(busybox uname -s)
+arch=$(busybox uname -m)
+release=$(busybox uname -r)
+IFS= read -r boot_id < /proc/sys/kernel/random/boot_id
+
+printf 'FUT_READY\n'
+IFS= read -r challenge
+printf 'FUT_REPLY %s %s %s %s %s\n' "$challenge" "$os" "$arch" "$release" "$boot_id"
+exec busybox poweroff -f
