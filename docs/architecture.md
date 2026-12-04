@@ -27,7 +27,15 @@ QEMU starts U-Boot as firmware. U-Boot executes `boot.scr` from the boot partiti
 
 Linux concatenates both flash banks into `/dev/mtd0`. The environment location in [`fw_env.config`](../buildroot/board/overlay/etc/fw_env.config) is offset `0x04000000`, with environment and erase sizes of `0x40000`. The harness reads attempt counts from both boot stages and tests a Linux-written variable that U-Boot prints on the next start.
 
-RAUC accepts verity bundles from local media and trusts the development certificate installed in the guest. The signed manifest authenticates the verity root hash. Linux's device mapper verifies the bundle data as RAUC reads it. RAUC writes the inactive root partition and updates boot order and attempts with its U-Boot backend. The integration test checks the mounted root device, RAUC boot slot, and version across real reboots. Automatic application health confirmation and physical power-loss validation are outside the current test scope. [RAUC reference](https://rauc.readthedocs.io/en/latest/reference.html) · [RAUC verity format](https://rauc.readthedocs.io/en/latest/advanced.html)
+RAUC accepts verity bundles from local media and trusts the development certificate installed in the guest. The signed manifest authenticates the verity root hash. Linux's device mapper verifies the bundle data as RAUC reads it. RAUC writes the inactive root partition and updates boot order and attempts with its U-Boot backend. [RAUC reference](https://rauc.readthedocs.io/en/latest/reference.html) · [RAUC verity format](https://rauc.readthedocs.io/en/latest/advanced.html)
+
+### Boot confirmation and recovery
+
+On the health-enabled image, BusyBox init starts the C health service after mounting persistent data. The service compares the root device in Linux's mount table with U-Boot's selected slot and reads the release from the mounted filesystem. It writes, syncs, reads, and removes a temporary file on the data partition to verify storage access.
+
+The service starts the demo application and waits up to two seconds for a response on a Unix domain socket. It checks the Linux socket peer PID, a fresh challenge, the application's release, and a calibrated reading. Only after those checks pass does it invoke `rauc status mark-good`, which restores the boot attempt budget. The application continues running after confirmation. [RAUC boot confirmation](https://rauc.readthedocs.io/en/latest/using.html#marking-a-boot-as-successful-or-failed)
+
+An application startup failure or heartbeat timeout leaves the attempt count as U-Boot recorded it. The guest init script requests a normal Linux reboot. With B selected for three failed boots, U-Boot records 2, then 1, then 0 attempts left. It skips B and boots A on the next restart. The host observes the unhealthy boots and fallback over serial. It can query the recovered system after boot confirmation. This path covers failures that reach the health service during Linux startup. Recovery from a kernel or hardware hang requires a watchdog. Physical power-loss behavior is outside the test scope.
 
 ## License scope
 

@@ -39,7 +39,7 @@ Copy the build inputs into the VM and run the build there.
 
 ```sh
 scripts/build-vm.sh ssh 'mkdir -p "$HOME/fut"'
-tar -cf - buildroot scripts/build-image.sh scripts/assemble-update.sh |
+tar -cf - buildroot device scripts/build-image.sh scripts/assemble-update.sh |
   scripts/build-vm.sh ssh 'tar -xf - -C "$HOME/fut"'
 scripts/build-vm.sh ssh 'cd "$HOME/fut" && scripts/build-image.sh && scripts/assemble-update.sh'
 ```
@@ -62,3 +62,28 @@ python3 scripts/test-ab-update.py
 The test clones the factory disk, gives the guest a separate flash image, and attaches the update media read-only. It verifies untrusted signer rejection and the contents of the inactive partition, then restarts the VM with the same disk and flash. It installs the trusted release from A and issues a Linux reboot to B. The host checks the U-Boot serial messages, Linux's mounted root device and boot ID, the release file, and RAUC's reported slot. Each run saves its logs and device state under `.work/ab-runs/`.
 
 The update guest defaults to TCG. QEMU 11.1.4 on the tested M2 Pro aborted on an HVF assertion with U-Boot and writable pflash. The Debian build VM uses HVF. For a custom QEMU executable, pass `--qemu /path/to/qemu-system-aarch64` to the update test.
+
+## Run the health and rollback tests
+
+With the same builder and source checkout, use `--health` to cross-compile the C health service and demo application into a separate set of images. The health fixtures use the same Buildroot build and signing workflow as the A/B test above.
+
+If the builder is stopped, start it with `scripts/build-vm.sh start` and wait for SSH before assembling the fixtures.
+
+```sh
+scripts/build-vm.sh ssh 'cd "$HOME/fut" && scripts/assemble-update.sh --health'
+mkdir -p .work/health-artifacts
+scripts/build-vm.sh ssh 'tar -cSf - -C "$HOME/firmware-build/health-artifacts" .' |
+  bsdtar -xf - -C .work/health-artifacts
+(cd .work/health-artifacts && shasum -a 256 -c SHA256SUMS)
+scripts/build-vm.sh stop
+python3 scripts/test-rollback.py
+```
+
+The default suite runs three healthy updates, three rollbacks from an application startup failure, one rollback from a heartbeat timeout, and two harness controls. Each trial starts with a fresh factory disk copy and flash image. For an individual scenario use `python3 scripts/test-rollback.py --help`. The runner keeps serial logs, disk and flash state, and a `report.json` with boot IDs, attempt counts, and health measurements in each directory under `.work/rollback-runs/`.
+
+The shared C health checks also run as native unit tests on macOS and Linux. Make the targets below from the checkout. The sanitizer target uses AddressSanitizer and UndefinedBehaviorSanitizer.
+
+```sh
+make -C device test
+make -C device sanitize
+```

@@ -2,7 +2,7 @@
 
 Firmware Update Tester is a local QEMU test harness for embedded Linux update and recovery workflows.
 
-The reference test boots Buildroot Linux with U-Boot, rejects an update signed by an untrusted key, and installs a signed RAUC bundle. It then reboots from v1 in slot A to v2 in slot B and checks the mounted root partition, software version, and bootloader state.
+The reference tests boot Buildroot Linux with U-Boot and install signed RAUC bundles. They verify that an untrusted signer is rejected, that a healthy update stays active across reboots, and that a correctly signed update with a failing application rolls back after its boot attempts are exhausted.
 
 ## Quick start — boot smoke test
 
@@ -17,8 +17,8 @@ Use `--accel tcg` for software emulation or `--qemu /path/to/qemu-system-aarch64
 
 The guest uses one vCPU and 256 MiB RAM, with no disk or network. Each run prints the log directory under `.work/runs/`. Read `serial.log` for guest boot and protocol output and `qemu.log` for emulator diagnostics.
 
-## Signed A/B update test
+## Signed A/B updates and automatic rollback
 
-Build the disk images and local development bundles in an isolated Debian ARM64 VM, then run the offline update test in a separate QEMU guest. [Build and test the A/B guest](docs/build-and-test.md)
+Build the disk images and local development bundles in an isolated Debian ARM64 VM. The offline tests run a separate QEMU guest and save serial logs and per-boot measurements. [Build and test the A/B guest](docs/build-and-test.md)
 
 [Architecture](docs/architecture.md) · [Validation and measured results](docs/validation.md) · [MIT license](LICENSE)

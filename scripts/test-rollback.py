@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""Exercise guest-confirmed installs and bootloader-driven rollback."""
+
+import argparse
+import json
+from pathlib import Path
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+from qemu_guest import MEDIA, ROOT, SLOTS, env, guest, identity, login, mount_media
+from qemu_guest import observe_boot, prepare_device, require
+
+SCENARIOS = {
+    "healthy": ("healthy", "2.0.0", None),
+    "rollback": ("startup-failure", "2.1.0", "application-exited"),
+    "timeout": ("unresponsive", "2.2.0", "heartbeat-timeout"),
+    "missing-reboot": ("missing-reboot", "2.3.0", "application-exited"),
+    "incorrect-rollback": ("healthy", "2.0.0", "application-exited"),
+}
+HEALTH_LINE = (
+    rb"^FUT_HEALTH result=(ok|fail) reason=([a-z-]+) slot=([AB]) root=(vda[23]) "
+    rb"release=([\d.]+) boot_id=([a-f\d-]{36}) elapsed_ms=(\d+) cpu_us=(\d+) "
+    rb"peak_rss_kib=(\d+)\r*\n"
+)
+REBOOT_TIMEOUT = 8
+
+
+class MissingRecovery(ValueError):
+    """An unhealthy boot never requested a recovery reboot."""
+
+
+class HealthMismatch(ValueError):
+    """A boot produced an unexpected health result."""
+
+
+def observe_health(console, slot, version, attempts, events, fallback=False):
+    selection_log = observe_boot(console, slot, attempts)
+    if fallback:
+        require("FUT skip slot=B attempts=0" in selection_log,
+                "U-Boot did not report skipping exhausted slot B")
+    started = time.monotonic()
+    _, mount = console.expect(rb"^EXT4-fs \((vda[23])\): mounted filesystem")
+    console.expect(rb"^VFS: Mounted root \(ext4 filesystem\)")
+    _, match = console.expect(HEALTH_LINE)
+    result, reason, chosen, root, release, boot_id, duration, cpu, rss = (
+        value.decode() for value in match.groups()
+    )
+    require((chosen, root, release) == (slot, SLOTS[slot][0], version),
+            f"Unexpected device health identity: {chosen}/{root}/{release}")
+    require(mount[1].decode() == root, f"Kernel mounted {mount[1]!r}, health reported {root}")
+    require(all(boot_id != event["boot_id"] for event in events), "Linux reused a boot ID")
+    event = {
+        "slot": slot, "root": root, "release": release, "boot_id": boot_id,
+        "attempts_at_boot": attempts, "result": result, "reason": reason,
+        "health_ms": int(duration), "health_cpu_us": int(cpu), "health_peak_rss_kib": int(rss),
+    }
+    events.append(event)
+    print(f"Linux {release} /dev/{root}, boot {boot_id}, health {result}/{reason} "
+          f"in {duration} ms", flush=True)
+    return event, started
+
+
+def verify_result(event, expected_failure):
+    expected = ("ok", "none") if expected_failure is None else ("fail", expected_failure)
+    observed = event["result"], event["reason"]
+    if observed != expected:
+        raise HealthMismatch(f"Expected health {expected}, observed {observed}")
+
+
+def check_healthy(console, event, order, a_left, b_left, marker=None):
+    verify_result(event, None)
+    login(console)
+    require(identity(console, event["slot"], event["release"]) == event["boot_id"],
+            "Linux shell and boot health reported different boot IDs")
+    state = env(console)
+    require(state == {"BOOT_ORDER": order, "BOOT_A_LEFT": str(a_left), "BOOT_B_LEFT": str(b_left)},
+            f"Unexpected post-confirmation U-Boot state: {state}")
+    probe = console.check("/usr/sbin/fut-health probe")
+    require(re.fullmatch(
+        rf"FUT_PROBE result=ok reason=none slot={event['slot']} root={event['root']} "
+        rf"release={re.escape(event['release'])} boot_id={event['boot_id']} "
+        r"elapsed_ms=\d+ cpu_us=\d+ peak_rss_kib=\d+",
+        probe,
+    ), f"Independent application probe failed: {probe}")
+    if marker is not None:
+        require(console.check("cat /data/rollback-user-data") == marker,
+                "Persistent user data changed during the update")
+    event["linux_environment"] = state
+    event["application_probe"] = probe
+
+
+def watch_recovery(console, event):
+    _, counters = console.expect(
+        rb"^FUT_FAILURE_ENV\r*\nBOOT_ORDER=B A\r*\nBOOT_A_LEFT=3\r*\n"
+        rb"BOOT_B_LEFT=(\d+)\r*\n",
+    )
+    require(int(counters[1]) == event["attempts_at_boot"],
+            "Guest Linux and U-Boot disagree on the failed slot's attempt count")
+    event["linux_environment"] = {
+        "BOOT_ORDER": "B A", "BOOT_A_LEFT": "3", "BOOT_B_LEFT": counters[1].decode(),
+    }
+    try:
+        console.expect(rb"^reboot: Restarting system", timeout=REBOOT_TIMEOUT)
+    except TimeoutError as error:
+        raise MissingRecovery(f"No guest reboot within {REBOOT_TIMEOUT} seconds") from error
+
+
+def run_trial(qemu, artifacts, trial_dir, scenario, record):
+    bundle, version, failure = SCENARIOS[scenario]
+    events = record["boots"]
+    prepare_device(artifacts, trial_dir)
+    marker = secrets.token_hex(16)
+    with guest(qemu, "tcg", artifacts, trial_dir, scenario, timeout=150) as console:
+        factory, _ = observe_health(console, "A", "1.0.0", 2, events)
+        check_healthy(console, factory, "A B", 3, 0)
+        console.check(
+            "grep -q '^/dev/vda4 /data ext4 ' /proc/mounts && "
+            f"printf '%s\\n' {marker} > /data/rollback-user-data && sync"
+        )
+        mount_media(console)
+        install = console.check(f"rauc install {MEDIA}/{bundle}.raucb", timeout=90)
+        require("Verified inline signature by " in install, "RAUC did not report signature verification")
+        require(env(console) == {"BOOT_ORDER": "B A", "BOOT_A_LEFT": "3", "BOOT_B_LEFT": "3"},
+                "RAUC did not activate slot B with three attempts")
+        reboot_requested = time.monotonic()
+        console.send("reboot")
+        console.expect(rb"^reboot: Restarting system")
+
+        if scenario == "healthy":
+            for boot in range(3):
+                updated, _ = observe_health(console, "B", version, 2, events)
+                check_healthy(console, updated, "B A", 3, 3, marker)
+                if boot < 2:
+                    console.send("reboot")
+                    console.expect(rb"^reboot: Restarting system")
+        else:
+            # From the first B boot through recovery, use only serial observations.
+            recovery_started = None
+            for attempts in (2, 1, 0):
+                updated, started = observe_health(console, "B", version, attempts, events)
+                if recovery_started is None:
+                    recovery_started = started
+                try:
+                    verify_result(updated, failure)
+                    if failure == "heartbeat-timeout":
+                        require(updated["health_ms"] >= 2000, "The app timeout fired too early")
+                    watch_recovery(console, updated)
+                except HealthMismatch as error:
+                    if scenario != "incorrect-rollback" or updated["result"] != "ok":
+                        raise
+                    check_healthy(console, updated, "B A", 3, 3, marker)
+                    record["control_detection"] = str(error)
+                    break
+                except MissingRecovery as error:
+                    if scenario != "missing-reboot":
+                        raise
+                    login(console)
+                    require(identity(console, "B", version) == updated["boot_id"],
+                            "Missing-reboot control unexpectedly restarted")
+                    require(env(console) == updated["linux_environment"],
+                            "Missing-reboot control changed boot state")
+                    record["control_detection"] = str(error)
+                    break
+            else:
+                recovered, _ = observe_health(console, "A", "1.0.0", 2, events, fallback=True)
+                confirmed_at = time.monotonic()
+                record["automatic_recovery_ms"] = round((confirmed_at - recovery_started) * 1000)
+                record["upgrade_reboot_to_recovery_ms"] = round((confirmed_at - reboot_requested) * 1000)
+                check_healthy(console, recovered, "B A", 3, 0, marker)
+                record["unsuccessful_boots"] = sum(
+                    boot["slot"] == "B" and boot["result"] == "fail" for boot in events
+                )
+            if scenario in ("missing-reboot", "incorrect-rollback"):
+                require("control_detection" in record, "Rollback check missed the negative control")
+        console.power_off()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scenario", choices=("all", *SCENARIOS), default="all")
+    parser.add_argument("--trials", type=int, default=3, help="runs for healthy and rollback")
+    parser.add_argument("--qemu", default="qemu-system-aarch64")
+    parser.add_argument("--artifacts", type=Path, default=ROOT / ".work/health-artifacts")
+    args = parser.parse_args()
+    if args.trials < 1:
+        parser.error("--trials must be positive")
+    if not shutil.which(args.qemu):
+        parser.error(f"Cannot execute {args.qemu}. Install QEMU or pass --qemu.")
+    artifacts = args.artifacts.resolve()
+    for name in ("u-boot.bin", "factory.img", "FUT_UPDATES.ext4"):
+        if not (artifacts / name).is_file():
+            parser.error(f"Missing {name} in {artifacts}. Assemble with --health first.")
+
+    root = ROOT / ".work/rollback-runs"
+    root.mkdir(parents=True, exist_ok=True)
+    run_dir = Path(tempfile.mkdtemp(prefix="tcg-", dir=root))
+    print(f"Run logs and report: {run_dir}", flush=True)
+    scenarios = SCENARIOS if args.scenario == "all" else (args.scenario,)
+    results = []
+    for scenario in scenarios:
+        count = args.trials if scenario in ("healthy", "rollback") else 1
+        for index in range(1, count + 1):
+            tag = f"{scenario}-{index}"
+            trial_dir = run_dir / tag
+            trial_dir.mkdir()
+            record = {"scenario": scenario, "trial": index, "boots": []}
+            print(f"Running {tag}", flush=True)
+            started = time.monotonic()
+            try:
+                run_trial(args.qemu, artifacts, trial_dir, scenario, record)
+            except (EOFError, OSError, ValueError, subprocess.SubprocessError) as error:
+                record["passed"] = False
+                record["error"] = str(error)
+                print(f"FAIL {tag}: {error}", file=sys.stderr)
+            else:
+                record["passed"] = True
+                print(f"PASS {tag}", flush=True)
+            record["trial_ms"] = round((time.monotonic() - started) * 1000)
+            results.append(record)
+            (run_dir / "report.json").write_text(json.dumps(results, indent=2) + "\n")
+    passed = sum(record["passed"] for record in results)
+    print(f"{passed}/{len(results)} trials passed")
+    return 0 if passed == len(results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

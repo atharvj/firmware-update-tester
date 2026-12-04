@@ -113,3 +113,32 @@ This compares archive regeneration in one build tree. The signed images contain 
 ### Scope
 
 The update test uses TCG because the U-Boot probe with writable flash stopped on an HVF assertion in QEMU 11.1.4. Linux emitted a flash suspend warning during shutdown in the TCG run. The tested reboot and power-off paths preserved the recorded boot state. Flash atomicity, automatic application health confirmation, and rollback remain outside this test.
+
+## Device health and automatic rollback
+
+On December 3, 2026, the health suite passed **9 of 9 trials** on the Apple M2 Pro with QEMU 11.1.4 TCG, one vCPU, and 512 MiB guest RAM. The 36 observed Linux boots had distinct boot IDs. The test verified the actual mounted root device, release, bootloader state, and application response on successful boots. It also checked the persistent data marker after updates and recovery. [Build and run the suite](build-and-test.md#run-the-health-and-rollback-tests)
+
+| Scenario | Passed | Result |
+| --- | ---: | --- |
+| Healthy signed update | 3/3 | RAUC confirmation restored B to three attempts. Release `2.0.0` stayed active and responsive through two more reboots in every trial. |
+| Signed release with invalid calibration | 3/3 | The application exited during startup. Three unsuccessful B boots used the remaining attempts, and U-Boot returned to healthy release `1.0.0` on A with data intact. |
+| Signed release with a stalled socket handler | 1/1 | The handler accepted the request and timed out on each of three boots. U-Boot returned to healthy A with data intact. |
+| Missing-reboot control | 1/1 | The harness detected the absence of a guest reboot after its eight-second observation deadline. B remained on the same boot with two attempts left. |
+| Unexpected-health control | 1/1 | The rollback assertion rejected a healthy response when a failed application was expected. B confirmed the boot and kept its attempt budget. |
+
+The first fallback run exposed an unsupported U-Boot `continue` command. At zero, the dispatcher had proceeded to subtract one, underflowing the stored count. The corrected script guards both loading and decrementing with a positive-attempt check. The regression requires the explicit skip at zero and a subsequent healthy boot from A.
+
+### Recovery timing
+
+| Trial | Failed B boots | First B selection to healthy A | Initial upgrade reboot to healthy A |
+| --- | ---: | ---: | ---: |
+| Startup failure 1 | 3 | 14.606 s | 18.255 s |
+| Startup failure 2 | 3 | 14.638 s | 18.281 s |
+| Startup failure 3 | 3 | 14.566 s | 18.241 s |
+| Unresponsive application | 3 | 20.929 s | 24.619 s |
+
+The two timing windows end at the guest's successful health confirmation. The host measures them from the serial observations, with the upgrade window starting at the first reboot request. Startup health checks took 226–299 ms on successful boots, including RAUC confirmation. Application exits were detected in 30–34 ms. The three stalled-handler checks took 2,043–2,048 ms with a two-second application deadline. These measurements apply to the recorded virtual test configuration.
+
+The stripped ARM64 health executable is 18,384 bytes. Across the 36 boot checks, Linux reported 1,180–1,196 KiB peak RSS and 8.609–20.149 ms of CPU time for the health process. These measurements use `getrusage(RUSAGE_SELF)` and exclude application and RAUC child-process usage.
+
+Seven C unit cases passed in normal and AddressSanitizer plus UndefinedBehaviorSanitizer runs on both Apple Silicon macOS and Debian ARM64. The previous Alpine HVF and TCG smoke boots, malformed-reply and timeout controls, and signed A/B installation and untrusted-signer test passed again.
