@@ -25,12 +25,18 @@ jobs:
             qemu-system-arm rsync unzip wget xz-utils zstd
           df -h .
           qemu-system-aarch64 --version
-      - name: Boot and verify Alpine Linux under TCG
-        run: python3 scripts/boot-smoke.py --accel tcg
+      - name: Run the clean-checkout quick start
+        run: |
+          test ! -e .work
+          time ./firmware-test run boot
       - name: Build ARM64 Linux and RAUC artifacts
         run: |
           scripts/build-image.sh
           scripts/assemble-update.sh
+          scripts/assemble-update.sh --failure
           df -h .
-      - name: Run the signed A/B update and untrusted signer regression
-        run: python3 scripts/test-ab-update.py --artifacts "$FUT_BUILD_DIR/artifacts"
+      - name: Run the clean-checkout interruption demo
+        run: scripts/demo.sh --artifacts "$FUT_BUILD_DIR/failure-artifacts"
+      - name: Run one trial per supported real-guest scenario
+        run: |
+          ./firmware-test run --all --trials 1 +            --artifacts "$FUT_BUILD_DIR/failure-artifacts" +            --legacy-artifacts "$FUT_BUILD_DIR/artifacts"

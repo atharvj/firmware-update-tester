@@ -37,6 +37,14 @@ The service starts the demo application and waits up to two seconds for a respon
 
 An application startup failure or heartbeat timeout leaves the attempt count as U-Boot recorded it. The guest init script requests a normal Linux reboot. With B selected for three failed boots, U-Boot records 2, then 1, then 0 attempts left. It skips B and boots A on the next restart. The host observes the unhealthy boots and fallback over serial. It can query the recovered system after boot confirmation. This path covers failures that reach the health service during Linux startup. Recovery from a kernel or hardware hang requires a watchdog. Physical power-loss behavior is outside the test scope.
 
+### Phase-aware interruption
+
+The interruption fixture adds a system pre-install handler. RAUC calls it after verifying and mounting the bundle and before the slot installer runs. The before-write control holds that handler while QEMU is terminated. The early and late cases wait for RAUC to emit its copy progress for `rootfs.1` and then inspect the raw inactive partition. QEMU uses a 12 MiB/s write limit and write-through caching to make the windows observable. [RAUC system handlers](https://rauc.readthedocs.io/en/latest/using.html#system-based-customization-handlers) · [QEMU drive options](https://www.qemu.org/docs/master/system/invocation.html)
+
+Before boot, the harness seeds one 4 KiB marker in each MiB of slot B in the disposable disk copy. It compares those blocks with the signed payload image's corresponding hashes while the install runs. After SIGKILL, it checks the actual sample window and the SHA-256 of the entire slot. Early and late cuts must differ from both the prepared slot and the complete payload. The post-install cut requires RAUC exit 0, B activated, A still running, and a full image match. The harness then starts QEMU with the same disk and flash files and checks the running system and data marker.
+
+The corruption fixture changes one byte of the SquashFS payload and retains the original signed manifest. RAUC verifies the signature before dm-verity rejects the modified data. The suite reports network interruption and insufficient storage as unsupported. The reference guest receives bundles on a read-only attached disk, and the reference image occupies a fixed preallocated slot.
+
 ## License scope
 
 Project code is [MIT-licensed](../LICENSE). QEMU runs as a separate process. The Linux kernel and BusyBox come from the upstream Alpine image and retain their upstream licenses. [QEMU license](https://github.com/qemu/qemu/blob/master/COPYING) · [Linux license](https://github.com/torvalds/linux/blob/master/COPYING) · [BusyBox license](https://busybox.net/license.html)

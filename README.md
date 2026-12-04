@@ -1,24 +1,26 @@
 # Firmware Update Tester
 
-Firmware Update Tester is a local QEMU test harness for embedded Linux update and recovery workflows.
+Firmware Update Tester exercises RAUC A/B updates on real ARM64 Linux guests in QEMU. Embedded Linux developers and validation teams can use it to check which release boots after a rejected bundle, an application failure, or an interrupted installation.
 
-The reference tests boot Buildroot Linux with U-Boot and install signed RAUC bundles. They verify that an untrusted signer is rejected, that a healthy update stays active across reboots, and that a correctly signed update with a failing application rolls back after its boot attempts are exhausted.
+The reference suite covers trusted and untrusted signatures, corrupted bundle data, startup failure, a stalled health check, and abrupt QEMU termination before writes, during early and late writes, and after installation. The interruption tests check the raw inactive partition and verify the booted release, application health, boot counters, and persistent data after restart.
 
-## Quick start — boot smoke test
+## Quick start
 
-On Apple Silicon macOS, use Python 3.10+, `curl`, `bsdtar`, and QEMU. macOS includes `curl` and `bsdtar`. Run the smoke test from the checkout.
+Use Python 3.10+, `curl`, `bsdtar`, and `qemu-system-aarch64`. On Apple Silicon macOS, Homebrew supplies QEMU. On Ubuntu, install `qemu-system-arm` and `libarchive-tools`.
 
 ```sh
-brew install qemu
-python3 scripts/boot-smoke.py --accel hvf
+./firmware-test list
+./firmware-test run boot
 ```
 
-Use `--accel tcg` for software emulation or `--qemu /path/to/qemu-system-aarch64` to select a QEMU executable. The first run downloads and verifies an 89 MiB Alpine ISO. Later runs reuse the verified ISO cache.
+The smoke test downloads and verifies an 89 MiB Alpine ISO, boots Linux, and checks a serial challenge-response. It saves a JSON report and logs under `.work/validation-runs/`. Use `--qemu /path/to/qemu-system-aarch64` to select an executable.
 
-The guest uses one vCPU and 256 MiB RAM, with no disk or network. Each run prints the log directory under `.work/runs/`. Read `serial.log` for guest boot and protocol output and `qemu.log` for emulator diagnostics.
+## Run an interrupted update
 
-## Signed A/B updates and automatic rollback
+Build the reference artifacts using the [Buildroot and QEMU instructions](docs/build-and-test.md). Then run the reproducible early-write demonstration.
 
-Build the disk images and local development bundles in an isolated Debian ARM64 VM. The offline tests run a separate QEMU guest and save serial logs and per-boot measurements. [Build and test the A/B guest](docs/build-and-test.md)
+```sh
+scripts/demo.sh
+```
 
-[Architecture](docs/architecture.md) · [Validation and measured results](docs/validation.md) · [MIT license](LICENSE)
+Use `./firmware-test run --all` for the supported guest suite and `./firmware-test report <report.json>` to read a saved result. The reference system uses offline bundle media, a fixed virtual disk layout, and local development keys. A virtual termination does not measure hardware flash or physical power-loss behavior. [Architecture](docs/architecture.md) · [Validation results](docs/validation.md) · [MIT license](LICENSE)

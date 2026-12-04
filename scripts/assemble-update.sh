@@ -8,10 +8,12 @@ work=${FUT_BUILD_DIR:-"$HOME/firmware-build"}
 output=$work/output
 keys=$work/keys
 artifacts=$work/artifacts
-case "${1:-}" in
+mode=${1:-}
+case "$mode" in
 "") ;;
 --health) artifacts=$work/health-artifacts ;;
-*) printf 'Usage: %s [--health]\n' "$0" >&2; exit 2 ;;
+--failure) artifacts=$work/failure-artifacts ;;
+*) printf 'Usage: %s [--health|--failure]\n' "$0" >&2; exit 2 ;;
 esac
 export PATH="$output/host/bin:$PATH:/usr/sbin:/sbin"
 
@@ -78,6 +80,13 @@ make_health_rootfs() {
     install -D -m 0755 "$binaries/fut-app" "$overlay/usr/bin/fut-app"
     install -D -m 0755 "$root/device/S90fut-health" "$overlay/etc/init.d/S90fut-health"
     printf '%s\n' "$calibration" > "$overlay/etc/fut-calibration"
+    if [ "$mode" = --failure ]; then
+        install -D -m 0755 "$root/device/install-observer" "$overlay/usr/libexec/fut-install-observer"
+        mkdir -p "$overlay/etc/rauc"
+        cat "$root/buildroot/board/overlay/etc/rauc/system.conf" > "$overlay/etc/rauc/system.conf"
+        printf '\n[handlers]\npre-install=/usr/libexec/fut-install-observer\n' \
+            >> "$overlay/etc/rauc/system.conf"
+    fi
     if [ "$recovery" = disabled ]; then
         # Test fixture that deliberately omits the reboot after a genuine health failure.
         sed -i -e 's/action=reboot/action=disabled/' -e 's|^    /sbin/reboot$|    exit 1|' \
@@ -96,7 +105,7 @@ make_partition() {
 }
 
 generate_signer trusted
-if [ "${1:-}" = --health ]; then
+if [ -n "$mode" ]; then
     make_health_rootfs 1.0.0 FUT_V1 f1500000-0000-4000-8000-000000000001 17 0 enabled
     make_health_rootfs 2.0.0 FUT_V2 f1500000-0000-4000-8000-000000000002 23 0 enabled
     make_health_rootfs 2.1.0 FUT_BAD f1500000-0000-4000-8000-000000000021 0 0 enabled
@@ -154,11 +163,19 @@ EOF
     rauc --keyring="$keys/$signer.pem" info "$stage/media/$filename.raucb"
 }
 
-if [ "${1:-}" = --health ]; then
+if [ -n "$mode" ]; then
+    if [ "$mode" = --failure ]; then
+        python3 "$root/scripts/slot_evidence.py" "$stage/FUT_V2.ext4" "$stage/slot-evidence.json"
+    fi
     make_bundle 2.0.0 FUT_V2 trusted healthy
     make_bundle 2.1.0 FUT_BAD trusted startup-failure
     make_bundle 2.2.0 FUT_STALL trusted unresponsive
     make_bundle 2.3.0 FUT_NOREBOOT trusted missing-reboot
+    if [ "$mode" = --failure ]; then
+        cp "$stage/media/healthy.raucb" "$stage/media/corrupted.raucb"
+        # Damage one byte in the verity-protected SquashFS, leaving the signature intact.
+        printf '\000' | dd of="$stage/media/corrupted.raucb" bs=1 count=1 conv=notrunc status=none
+    fi
 else
     cp --reflink=auto --sparse=always "$stage/FUT_V2.ext4" "$stage/FUT_UNTRUSTED.ext4"
     make_bundle 2.0.0 FUT_V2 trusted trusted
@@ -169,7 +186,13 @@ cp "$output/images/u-boot.bin" "$stage/u-boot.bin"
 (
     cd "$stage"
     sha256sum factory.img FUT_UPDATES.ext4 u-boot.bin > SHA256SUMS
+    if [ "$mode" = --failure ]; then
+        sha256sum slot-evidence.json >> SHA256SUMS
+    fi
 )
 mv "$stage/factory.img" "$stage/FUT_UPDATES.ext4" "$stage/u-boot.bin" \
     "$stage/SHA256SUMS" "$artifacts/"
+if [ "$mode" = --failure ]; then
+    mv "$stage/slot-evidence.json" "$artifacts/"
+fi
 printf 'Factory disk, U-Boot and update media are in %s\n' "$artifacts"

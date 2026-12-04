@@ -1,0 +1,6 @@
+#!/bin/sh
+# Test fixture only. RAUC calls this after verifying and mounting the bundle.
+printf 'FUT_INSTALL phase=pre-write\n' > /dev/console
+if [ -e /run/fut-hold-prewrite ]; then
+    sleep 30
+fi

@@ -39,7 +39,7 @@ Copy the build inputs into the VM and run the build there.
 
 ```sh
 scripts/build-vm.sh ssh 'mkdir -p "$HOME/fut"'
-tar -cf - buildroot device scripts/build-image.sh scripts/assemble-update.sh |
+tar -cf - buildroot device scripts/build-image.sh scripts/assemble-update.sh scripts/slot_evidence.py |
   scripts/build-vm.sh ssh 'tar -xf - -C "$HOME/fut"'
 scripts/build-vm.sh ssh 'cd "$HOME/fut" && scripts/build-image.sh && scripts/assemble-update.sh'
 ```
@@ -86,4 +86,45 @@ The shared C health checks also run as native unit tests on macOS and Linux. Mak
 ```sh
 make -C device test
 make -C device sanitize
+```
+
+## Build and run the failure suite
+
+On macOS, use the builder setup above. Transfer the current source with the same `tar` command, then assemble the failure fixture. The previous A/B fixture is also required for `run --all`.
+
+```sh
+scripts/build-vm.sh ssh 'cd "$HOME/fut" && scripts/assemble-update.sh --failure'
+mkdir -p .work/failure-artifacts
+scripts/build-vm.sh ssh 'tar -cSf - -C "$HOME/firmware-build/failure-artifacts" .' |
+  bsdtar -xf - -C .work/failure-artifacts
+(cd .work/failure-artifacts && shasum -a 256 -c SHA256SUMS)
+scripts/build-vm.sh stop
+scripts/demo.sh
+```
+
+On ARM64 Ubuntu 24.04, you can build directly from a clean checkout. Install the build and emulation dependencies inside the Linux development environment.
+
+```sh
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends \
+  bc bison build-essential ca-certificates cpio curl e2fsprogs file flex gdisk git \
+  libarchive-tools libssl-dev openssl patch python3 python3-setuptools qemu-system-arm \
+  rsync unzip wget xz-utils zstd
+export FUT_BUILD_DIR="$PWD/.work/linux-build"
+scripts/build-image.sh
+scripts/assemble-update.sh
+scripts/assemble-update.sh --failure
+scripts/demo.sh --artifacts "$FUT_BUILD_DIR/failure-artifacts"
+./firmware-test run --all --artifacts "$FUT_BUILD_DIR/failure-artifacts" \
+  --legacy-artifacts "$FUT_BUILD_DIR/artifacts"
+```
+
+The failure fixture uses the 226 MiB factory disk, the 96 MiB read-only update medium, U-Boot firmware, and `slot-evidence.json`. The assembly command derives the expected payload and sample hashes from the exact root image put into the signed bundle. To test another compatible build, generate this artifact set and point `--artifacts` at it. The fixture expects the reference GPT layout, guest observer, health service, and release identifiers. `--legacy-artifacts` selects the M2 signature-and-reboot fixture separately.
+
+The default complete suite repeats the interruption, corruption, phase controls, healthy update, and startup-failure rollback three times. Use `--trials 1` for a shorter run. Exit codes are 0 for passed supported scenarios, 1 for a failed scenario, and 2 for invalid arguments or missing prerequisites. Unsupported scenarios are shown separately. Each requested supported test needs its prerequisites for the suite to return success.
+
+```sh
+./firmware-test run interrupt-late-write --trials 3 --output .work/late-write
+./firmware-test report .work/late-write/report.json
+./firmware-test report .work/late-write/report.json --format json
 ```

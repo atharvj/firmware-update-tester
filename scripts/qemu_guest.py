@@ -7,7 +7,9 @@ import re
 import secrets
 import selectors
 import shutil
+import signal
 import subprocess
+import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +38,17 @@ class Console:
     def send(self, command):
         self.vm.stdin.write(command.encode() + b"\n")
 
+    def pump(self, timeout):
+        if not self.events.select(timeout):
+            return False
+        chunk = os.read(self.vm.stdout.fileno(), 8192)
+        if not chunk:
+            raise EOFError("QEMU serial closed")
+        self.serial.write(chunk)
+        self.pending += chunk
+        require(len(self.pending) <= 4 * 1024 * 1024, "Serial response exceeded 4 MiB")
+        return True
+
     def expect(self, pattern, timeout=60):
         deadline = time.monotonic() + timeout
         if self.deadline is not None:
@@ -47,24 +60,24 @@ class Console:
                 self.pending = self.pending[match.end():]
                 return before, match
             remaining = deadline - time.monotonic()
-            if remaining <= 0 or not self.events.select(remaining):
+            if remaining <= 0 or not self.pump(remaining):
                 raise TimeoutError(f"Timed out waiting for {pattern!r}")
-            chunk = os.read(self.vm.stdout.fileno(), 8192)
-            if not chunk:
-                raise EOFError(f"QEMU serial closed while waiting for {pattern!r}")
-            self.serial.write(chunk)
-            self.pending += chunk
-            require(len(self.pending) <= 4 * 1024 * 1024, "Serial response exceeded 4 MiB")
 
-    def run(self, command, timeout=60):
+    def begin(self, command):
         nonce = secrets.token_hex(8)
         self.send(
             f"printf '\\n%s%s\\n' FUT_BEGIN_ {nonce}; {command}; fut_rc=$?; "
             f"printf '\\n%s%s=%s\\n' FUT_END_ {nonce} \"$fut_rc\""
         )
         self.expect(rb"^FUT_BEGIN_" + nonce.encode() + rb"\r*\n")
-        output, match = self.expect(rb"^FUT_END_" + nonce.encode() + rb"=(\d+)\r*\n", timeout)
+        return rb"^FUT_END_" + nonce.encode() + rb"=(\d+)\r*\n"
+
+    def finish(self, end_pattern, timeout=60):
+        output, match = self.expect(end_pattern, timeout)
         return int(match[1]), output.strip()
+
+    def run(self, command, timeout=60):
+        return self.finish(self.begin(command), timeout)
 
     def check(self, command, timeout=60):
         status, output = self.run(command, timeout)
@@ -76,16 +89,27 @@ class Console:
         self.expect(rb"reboot: Power down")
         require(self.vm.wait(timeout=15) == 0, "QEMU failed during guest shutdown")
 
+    def terminate_abruptly(self):
+        require(self.vm.poll() is None, "QEMU stopped before the requested interruption")
+        self.vm.kill()
+        require(self.vm.wait(timeout=10) == -signal.SIGKILL, "QEMU did not exit from SIGKILL")
+        remaining = self.vm.stdout.read()
+        self.serial.write(remaining)
+        self.pending += remaining
+
 
 @contextmanager
-def guest(qemu, accel, artifacts, run_dir, tag, timeout=None):
+def guest(qemu, accel, artifacts, run_dir, tag, timeout=None, write_limit=None):
+    disk = f"if=virtio,format=raw,file={run_dir / 'device.img'}"
+    if write_limit is not None:
+        disk += f",cache=writethrough,bps_wr={write_limit}"
     command = [
         qemu, "-machine", "virt", "-accel", accel, "-cpu", CPUS[accel],
         "-m", "512M", "-smp", "1", "-display", "none", "-monitor", "none",
         "-serial", "stdio", "-nic", "none",
         "-bios", artifacts / "u-boot.bin",
         "-drive", f"if=pflash,index=1,format=raw,file={run_dir / 'environment.img'}",
-        "-drive", f"if=virtio,format=raw,file={run_dir / 'device.img'}",
+        "-drive", disk,
         "-drive", f"if=virtio,format=raw,readonly=on,file={artifacts / 'FUT_UPDATES.ext4'}",
     ]
     with (run_dir / f"{tag}.serial.log").open("wb", buffering=0) as serial, (
@@ -104,7 +128,12 @@ def guest(qemu, accel, artifacts, run_dir, tag, timeout=None):
 
 
 def prepare_device(artifacts, run_dir):
-    shutil.copyfile(artifacts / "factory.img", run_dir / "device.img")
+    source = artifacts / "factory.img"
+    destination = run_dir / "device.img"
+    options = ["-c"] if sys.platform == "darwin" else ["--reflink=auto", "--sparse=always"]
+    result = subprocess.run(["cp", *options, source, destination], capture_output=True, timeout=60)
+    if result.returncode:
+        shutil.copyfile(source, destination)
     with (run_dir / "environment.img").open("xb") as flash:
         flash.truncate(64 * 1024 * 1024)
 

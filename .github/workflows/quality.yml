@@ -1,0 +1,30 @@
+name: Unit tests and analysis
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Python unit tests and static checks
+        run: |
+          python3 -m venv .work/test-env
+          .work/test-env/bin/pip install -r requirements-test.txt
+          .work/test-env/bin/python -m pytest -q
+          .work/test-env/bin/ruff check --select E9,F63,F7,F82,F401 firmware-test scripts tests
+      - name: Native C tests
+        run: make -C device test
+      - name: AddressSanitizer and UndefinedBehaviorSanitizer
+        run: make -C device CC=clang sanitize
+      - name: GCC static analyzer
+        run: make -C device BUILD="$PWD/.work/analyzer" CFLAGS="-O0 -fanalyzer" all
