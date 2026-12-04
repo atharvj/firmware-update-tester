@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run as a normal user in the ARM64 Debian build VM.
+# Run as a normal user on an ARM64 or x86-64 Linux build host.
 set -eu
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -10,8 +10,12 @@ sha=5a59e7501b0b4ec52c41f4bfa79412320e0b37eae5f719605a258e8d0c6fc7fb
 archive=$work/buildroot-$version.tar.xz
 source=$work/buildroot-$version
 
-if [ "$(uname -sm)" != "Linux aarch64" ] || [ "$(id -u)" -eq 0 ]; then
-    printf 'Run this script as a regular user on ARM64 Linux.\n' >&2
+case "$(uname -sm)" in
+    "Linux aarch64"|"Linux x86_64") ;;
+    *) printf 'Run this script on ARM64 or x86-64 Linux.\n' >&2; exit 1 ;;
+esac
+if [ "$(id -u)" -eq 0 ]; then
+    printf 'Run this script as a regular user.\n' >&2
     exit 1
 fi
 mkdir -p "$work"
