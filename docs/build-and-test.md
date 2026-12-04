@@ -1,0 +1,64 @@
+# Build and test the A/B guest
+
+The build uses an isolated Debian 13 ARM64 VM. The update test starts a separate QEMU guest with no network interface. The builder's SSH port binds to loopback, and the builder has no host directory mounts.
+
+## Prerequisites
+
+On Apple Silicon macOS, install QEMU with Homebrew and use Python 3.10 or later. The builder also uses the system SSH client and `hdiutil`. Plan for at least 10 GiB of free host storage. The builder uses 4 GiB RAM, four vCPUs, and a sparse 12 GiB virtual disk.
+
+| Component | Pinned input |
+| --- | --- |
+| Debian 13 ARM64 builder | `20261130-2678` genericcloud image, SHA-512 checked by the launcher |
+| Buildroot | `2026.02.3`, SHA-256 checked by the build script |
+| Linux | `6.18.7` with the QEMU ARM64 board configuration and a local fragment |
+| U-Boot | `2026.01` with `qemu_arm64_defconfig` and a local fragment |
+| RAUC | `1.15.2` from the pinned Buildroot release |
+| Compiler | Arm GNU Toolchain `14.2.rel1` for an AArch64 Linux build host |
+
+The Debian package installation uses the release repositories. Buildroot checks the checksums of its source downloads. [Debian cloud images](https://cloud.debian.org/images/cloud/trixie/20261130-2678/) · [Buildroot downloads](https://buildroot.org/downloads/) · [U-Boot QEMU ARM](https://docs.u-boot.org/en/latest/board/emulation/qemu-arm.html) · [RAUC integration](https://rauc.readthedocs.io/en/latest/integration.html)
+
+## Build the images
+
+From the repository root, start the builder and wait for cloud-init. Retry the SSH command if the VM is still booting.
+
+```sh
+scripts/build-vm.sh start
+scripts/build-vm.sh ssh 'sudo cloud-init status --wait'
+scripts/build-vm.sh ssh '
+  sudo apt-get update &&
+  sudo apt-get install -y --no-install-recommends build-essential bc bison flex \
+    rsync file cpio unzip wget curl git libssl-dev xz-utils zstd python3 \
+    python3-setuptools patch diffutils gnupg ca-certificates e2fsprogs gdisk \
+    u-boot-tools openssl
+'
+```
+
+For a QEMU installation outside Homebrew's default prefix, pass `QEMU`, `QEMU_IMG`, and `QEMU_EFI` to the start command. `QEMU_EFI` points to `edk2-aarch64-code.fd`.
+
+Copy the build inputs into the VM and run the build there.
+
+```sh
+scripts/build-vm.sh ssh 'mkdir -p "$HOME/fut"'
+tar -cf - buildroot scripts/build-image.sh scripts/assemble-update.sh |
+  scripts/build-vm.sh ssh 'tar -xf - -C "$HOME/fut"'
+scripts/build-vm.sh ssh 'cd "$HOME/fut" && scripts/build-image.sh && scripts/assemble-update.sh'
+```
+
+Buildroot generates the kernel, bootloader, and base root filesystem. Assembly adds the kernel and a release identifier to each version, provisions the factory disk, and creates signed RAUC verity bundles. The build VM generates and retains the private development keys. The exported update disk holds only the bundles.
+
+## Run the update test
+
+Retrieve the artifacts and shut down the build VM when finished with it.
+
+```sh
+mkdir -p .work/ab-artifacts
+scripts/build-vm.sh ssh 'tar -cSf - -C "$HOME/firmware-build/artifacts" .' |
+  bsdtar -xf - -C .work/ab-artifacts
+(cd .work/ab-artifacts && shasum -a 256 -c SHA256SUMS)
+scripts/build-vm.sh stop
+python3 scripts/test-ab-update.py
+```
+
+The test clones the factory disk, gives the guest a separate flash image, and attaches the update media read-only. It verifies untrusted signer rejection and the contents of the inactive partition, then restarts the VM with the same disk and flash. It installs the trusted release from A and issues a Linux reboot to B. The host checks the U-Boot serial messages, Linux's mounted root device and boot ID, the release file, and RAUC's reported slot. Each run saves its logs and device state under `.work/ab-runs/`.
+
+The update guest defaults to TCG. QEMU 11.1.4 on the tested M2 Pro aborted on an HVF assertion with U-Boot and writable pflash. The Debian build VM uses HVF. For a custom QEMU executable, pass `--qemu /path/to/qemu-system-aarch64` to the update test.

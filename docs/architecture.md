@@ -8,13 +8,26 @@
 
 The serial channel works before guest networking comes up. The smoke test verifies boot and communication with trusted local images. It uses a RAM-backed filesystem and leaves persistent storage and board-specific hardware behavior outside its scope.
 
-## Proposed update integration
+## Update guest
 
-Buildroot is the candidate for generating the reference image because it supplies an ARM64 QEMU configuration and a RAUC package. Yocto/OpenEmbedded is also supported upstream through `meta-rauc` and is relevant for teams that already use its layers. [Buildroot ARM64 QEMU configuration](https://github.com/buildroot/buildroot/blob/master/configs/qemu_aarch64_virt_defconfig) · [Buildroot RAUC package](https://github.com/buildroot/buildroot/blob/master/package/rauc/Config.in) · [meta-rauc](https://github.com/rauc/meta-rauc)
+Buildroot generates the reference image using its ARM64 QEMU board configuration and RAUC package. A separate AArch64 Linux builder provides a native build host on Apple Silicon. Yocto/OpenEmbedded has upstream RAUC support through `meta-rauc` and is an option for projects that already use its layers. [Buildroot ARM64 QEMU configuration](https://github.com/buildroot/buildroot/blob/master/configs/qemu_aarch64_virt_defconfig) · [Buildroot RAUC package](https://github.com/buildroot/buildroot/blob/master/package/rauc/Config.in) · [meta-rauc](https://github.com/rauc/meta-rauc)
 
-The proposed guest uses two bootable root filesystems with RAUC writing signed updates to the inactive slot. U-Boot is the first bootloader candidate because it documents ARM64 `virt` support and persistent emulated flash for its environment. An integration test must first verify that U-Boot and Linux can read and write the same boot state across a guest restart. Barebox is an alternative with a built-in boot chooser. [U-Boot QEMU ARM](https://docs.u-boot.org/en/latest/board/emulation/qemu-arm.html) · [RAUC bootloader integration](https://rauc.readthedocs.io/en/latest/integration.html#interfacing-with-the-bootloader) · [Barebox ARM64 QEMU](https://www.barebox.org/doc/latest/boards/aarch64-qemu-virt.html)
+QEMU starts U-Boot as firmware. U-Boot executes `boot.scr` from the boot partition, picks a slot using `BOOT_ORDER` and the slot's remaining attempts, and loads the kernel within that slot's filesystem. Before handing off, U-Boot saves the decremented count to emulated NOR flash and passes the slot's GPT PARTUUID and RAUC boot name on the Linux command line. Linux accesses the same flash using the MTD driver and libubootenv. Barebox's built-in boot chooser is an alternative. U-Boot's documented persistent QEMU flash environment provides a route to sharing boot state with Linux here. [U-Boot QEMU ARM](https://docs.u-boot.org/en/latest/board/emulation/qemu-arm.html) · [RAUC bootloader integration](https://rauc.readthedocs.io/en/latest/integration.html#interfacing-with-the-bootloader) · [Barebox ARM64 QEMU](https://www.barebox.org/doc/latest/boards/aarch64-qemu-virt.html)
 
-Before launching a slot, the bootloader needs to persist the remaining attempt count. Guest userspace can mark the slot good once its health checks pass. Validation should compare the booted root device, RAUC slot, and version across real reboots. Fault tests should inject failures after confirming the installation phase. Virtual interruption covers the QEMU guest and storage configuration. Physical power-loss tolerance requires hardware tests. [RAUC reference](https://rauc.readthedocs.io/en/latest/reference.html)
+### Storage layout
+
+| Storage | Size | Contents |
+| --- | ---: | --- |
+| `/dev/vda1` (`BOOT`) | 16 MiB | ext4 with the U-Boot script |
+| `/dev/vda2` (`ROOT_A`) | 96 MiB | Factory ext4 v1 root filesystem with its kernel |
+| `/dev/vda3` (`ROOT_B`) | 96 MiB | Initially empty, written by RAUC with the v2 ext4 root filesystem and kernel |
+| `/dev/vda4` (`DATA`) | 16 MiB | ext4 mounted at `/data` for state shared by both releases |
+| Second QEMU pflash bank | 64 MiB | U-Boot environment in its first 256 KiB sector |
+| `/dev/vdb` | 96 MiB | Read-only ext4 with the two test bundles |
+
+Linux concatenates both flash banks into `/dev/mtd0`. The environment location in [`fw_env.config`](../buildroot/board/overlay/etc/fw_env.config) is offset `0x04000000`, with environment and erase sizes of `0x40000`. The harness reads attempt counts from both boot stages and tests a Linux-written variable that U-Boot prints on the next start.
+
+RAUC accepts verity bundles from local media and trusts the development certificate installed in the guest. The signed manifest authenticates the verity root hash. Linux's device mapper verifies the bundle data as RAUC reads it. RAUC writes the inactive root partition and updates boot order and attempts with its U-Boot backend. The integration test checks the mounted root device, RAUC boot slot, and version across real reboots. Automatic application health confirmation and physical power-loss validation are outside the current test scope. [RAUC reference](https://rauc.readthedocs.io/en/latest/reference.html) · [RAUC verity format](https://rauc.readthedocs.io/en/latest/advanced.html)
 
 ## License scope
 

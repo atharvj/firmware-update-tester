@@ -68,3 +68,48 @@ status=0
 pgrep -f "qemu-system-aarch64.*/${control##*/}/" >/dev/null || status=$?
 test "$status" -eq 1
 ```
+
+## Signed A/B update and boot state
+
+On December 3, 2026, QEMU 11.1.4 ran the Buildroot guest under TCG on the Apple M2 Pro. The guest used one vCPU, 512 MiB RAM, Linux 6.18.7, U-Boot 2026.01, and RAUC 1.15.2. The complete update test passed in 21.378 seconds and again in 21.70 seconds after the build VM was shut down. These times exclude the build and artifact transfer. [Build and test commands](build-and-test.md)
+
+| Step | Observed result |
+| --- | --- |
+| Factory boot | U-Boot attempted A and saved `BOOT_A_LEFT=2`. Linux mounted `/dev/vda2` (`ROOT_A`) and reported release `1.0.0`. |
+| Untrusted bundle | RAUC exited 1 with `signature verification failed: Verify error: self-signed certificate`. The raw SHA-256 of slot B, boot order, and attempt counts matched the pre-install snapshot. |
+| Shutdown and new QEMU process | U-Boot loaded the Linux-written flash variable and decremented A's count to 1. Linux mounted A again, reported `1.0.0`, and read the marker from the shared data partition. |
+| Trusted bundle | RAUC verified the inline signature and installed successfully with exit 0. Linux observed `BOOT_ORDER=B A`, `BOOT_A_LEFT=3`, and `BOOT_B_LEFT=3`. |
+| Linux reboot | The U-Boot banner returned in the same QEMU session and selected B. Linux mounted `/dev/vda3` (`ROOT_B`) with a new boot ID, reported release `2.0.0`, and read the shared data marker. RAUC reported `rootfs.1 (B)`. Linux read B's decremented attempt count of 2. |
+
+The actual root device is derived from Linux's mount table and sysfs. The test also compares the device's partition name, the kernel command line, and RAUC's slot report. These checks run before and after the reboot.
+
+### Build verification
+
+The isolated HVF build took 16m20.709s, including Buildroot downloads and compilation. The 12 GiB builder disk reported 8.1 GiB used after the build, image assembly, and root filesystem comparison. During compilation, one sample showed 2,531 MiB available out of 3,918 MiB visible to Linux. The rebuild recreated `rootfs.tar` byte-for-byte from the existing pinned Buildroot tree. The SHA-256 of the kernel and U-Boot binaries also matched their original build output.
+
+| Buildroot output | SHA-256 |
+| --- | --- |
+| `Image` | `ca53f60502db8fa3851851fcd985e6d800d5ff7e58e3e9a2af747293151d2c99` |
+| `u-boot.bin` | `8ba80a4b6289f7652a691c8da2cbf24173cd0ed1ca0fdae447ffc2e80113c73b` |
+| `rootfs.tar` | `ad28f252e16b157a6bfa5ddd2165e83dcea79ea1a817472c2e947bfbdb325a4b` |
+
+Repeat the archive comparison in the build VM after running the full build.
+
+```sh
+set -eu
+work="$HOME/firmware-build"
+out="$work/output"
+prior=$(mktemp -d "$work/recheck.XXXXXX")
+cd "$out/images"
+sha256sum Image u-boot.bin rootfs.tar > "$prior/sha256"
+mv rootfs.tar "$prior/rootfs.tar"
+make -C "$work/buildroot-2026.02.3" O="$out" BR2_DL_DIR="$work/downloads" rootfs-tar
+sha256sum -c "$prior/sha256"
+cmp rootfs.tar "$prior/rootfs.tar"
+```
+
+This compares archive regeneration in one build tree. The signed images contain locally generated cryptographic material and the recorded hashes above apply to the unsigned Buildroot outputs.
+
+### Scope
+
+The update test uses TCG because the U-Boot probe with writable flash stopped on an HVF assertion in QEMU 11.1.4. Linux emitted a flash suspend warning during shutdown in the TCG run. The tested reboot and power-off paths preserved the recorded boot state. Flash atomicity, automatic application health confirmation, and rollback remain outside this test.
