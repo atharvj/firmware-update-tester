@@ -1,0 +1,79 @@
+{
+  "schema": 1,
+  "started_at": "2026-12-04T05:35:44.299356+00:00",
+  "platform": "darwin",
+  "results": [
+    {
+      "scenario": "interrupt-early-write",
+      "trial": 1,
+      "status": "passed",
+      "observed_phase": "early-write",
+      "expected": "Cut QEMU during early writes to B and recover A",
+      "actual": "Booted healthy 1.0.0 from slot A with the original data marker",
+      "recovery_ms": 3333,
+      "final_version": "1.0.0",
+      "active_partition": "/dev/vda2",
+      "application_health": "healthy",
+      "persistent_data_integrity": "verified",
+      "logs": "interrupt-early-write-1",
+      "evidence": {
+        "baseline_sha256": "8101dd43cabefdb4823d81ef8e70ff92b5a141eaadcc17c24bf2eaa17479833b",
+        "target_sha256": "26e549fbfd4b4c398fad2549a6c316d21350d925f52406122fe30ecb797858e4",
+        "write_limit_bytes_per_second": 12582912,
+        "boots": [
+          {
+            "slot": "A",
+            "root": "vda2",
+            "release": "1.0.0",
+            "boot_id": "493a9968-aad8-41dd-89b6-56687fc7bda2",
+            "attempts_at_boot": 2,
+            "result": "ok",
+            "reason": "none",
+            "health_ms": 275,
+            "health_cpu_us": 17308,
+            "health_peak_rss_kib": 1188,
+            "linux_environment": {
+              "BOOT_ORDER": "A B",
+              "BOOT_A_LEFT": "3",
+              "BOOT_B_LEFT": "0"
+            },
+            "application_probe": "FUT_PROBE result=ok reason=none slot=A root=vda2 release=1.0.0 boot_id=493a9968-aad8-41dd-89b6-56687fc7bda2 elapsed_ms=6 cpu_us=5144 peak_rss_kib=1180"
+          },
+          {
+            "slot": "A",
+            "root": "vda2",
+            "release": "1.0.0",
+            "boot_id": "881479bd-7fb7-42fe-86bd-c4b423b2264b",
+            "attempts_at_boot": 2,
+            "result": "ok",
+            "reason": "none",
+            "health_ms": 250,
+            "health_cpu_us": 14768,
+            "health_peak_rss_kib": 1196,
+            "linux_environment": {
+              "BOOT_ORDER": "A",
+              "BOOT_A_LEFT": "3",
+              "BOOT_B_LEFT": "0"
+            },
+            "application_probe": "FUT_PROBE result=ok reason=none slot=A root=vda2 release=1.0.0 boot_id=881479bd-7fb7-42fe-86bd-c4b423b2264b elapsed_ms=8 cpu_us=6271 peak_rss_kib=1196"
+          }
+        ],
+        "preinstall_after_signature": true,
+        "samples_at_trigger": {
+          "changed": 8,
+          "payload": 8
+        },
+        "rauc_progress": "Copying image to rootfs.1",
+        "install_to_sigkill_ms": 1451,
+        "qemu_exit": -9,
+        "slot_b_sha256": "d80e2db6cd9a104b0719ce34351ce207a5df432e21fcb3dbe84310ed6ac229aa",
+        "samples_after_stop": {
+          "changed": 8,
+          "payload": 8,
+          "total": 96
+        }
+      },
+      "elapsed_ms": 10756
+    }
+  ]
+}

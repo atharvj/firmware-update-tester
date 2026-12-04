@@ -1,5 +1,25 @@
 # Architecture
 
+```mermaid
+flowchart LR
+    host[Python test controller] -->|QEMU lifecycle and serial| boot
+    host -->|Read inactive slot bytes| b
+    subgraph guest[ARM64 Linux guest in QEMU]
+        bundle[Signed offline bundle] --> rauc[RAUC]
+        rauc -->|Write inactive slot| b[Slot B]
+        rauc -->|Activate after install| env[Persistent boot order and attempts]
+        env --> boot[U-Boot]
+        boot -->|Fallback| a[Slot A]
+        boot -->|Attempt update| b
+        a --> health[C application health check]
+        b --> health
+        health -->|Healthy boot confirmed through RAUC| env
+        health -->|Unhealthy guest requests reboot| boot
+    end
+```
+
+The diagram shows an update from A to B. The controller observes real writes and boots. RAUC installs and activates the release, the C service decides whether to confirm the boot, and U-Boot uses the saved attempt budget to select the next slot. A separate data partition persists across both releases.
+
 ## Boot and verification
 
 1. [The host runner](../scripts/boot-smoke.py) verifies a pinned Alpine virtual ISO by SHA-256, extracts the ARM64 kernel from its EFI wrapper, and appends a small init script to Alpine's initramfs. The added cpio archive starts on a four-byte boundary as required by Linux. [Linux ARM64 boot protocol](https://www.kernel.org/doc/html/latest/arch/arm64/booting.html) · [Linux initramfs format](https://docs.kernel.org/driver-api/early-userspace/buffer-format.html)

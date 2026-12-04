@@ -1,0 +1,27 @@
+$ scripts/demo.sh --qemu .work/qemu/qemu-system-aarch64 --output .work/v0.1.0-rc1/recorded-demo
+Run directory .work/v0.1.0-rc1/recorded-demo
+Running interrupt-early-write #1
+U-Boot selected A, remaining attempts 2
+Linux 1.0.0 /dev/vda2, boot 493a9968-aad8-41dd-89b6-56687fc7bda2, health ok/none in 275 ms
+Linux 1.0.0 is mounted from /dev/vda2 (ROOT_A), boot ID 493a9968-aad8-41dd-89b6-56687fc7bda2
+U-Boot selected A, remaining attempts 2
+Linux 1.0.0 /dev/vda2, boot 881479bd-7fb7-42fe-86bd-c4b423b2264b, health ok/none in 250 ms
+Linux 1.0.0 is mounted from /dev/vda2 (ROOT_A), boot ID 881479bd-7fb7-42fe-86bd-c4b423b2264b
+PASSED      interrupt-early-write #1 [1.0.0 /dev/vda2] (3.333s recovery)
+  Expected Cut QEMU during early writes to B and recover A
+  Observed Booted healthy 1.0.0 from slot A with the original data marker
+  Phase early-write · app healthy · data verified
+  Logs interrupt-early-write-1/
+1 passed · 0 failed · 0 skipped · 0 unsupported
+Logs and JSON report in .work/v0.1.0-rc1/recorded-demo
+
+RAUC installer serial log (selected lines)
+rauc-Message: 05:35:47.695: Verified inline signature by 'CN = Firmware Update Tester trusted development signer'
+ 46% Copying image to rootfs.1
+
+Measured cut and recovery from report.json
+QEMU exit -9 (SIGKILL), 8/96 slot B samples match v2
+Full slot B hash differs from both its starting hash and the complete v2 payload.
+New boot: Linux 1.0.0, slot A on /dev/vda2
+Application healthy, persistent data verified
+Restart to verified recovery: 3.333 s
