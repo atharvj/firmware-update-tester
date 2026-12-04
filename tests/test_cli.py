@@ -50,3 +50,14 @@ def test_cannot_request_one_scenario_and_all():
     result = cli("run", "boot", "--all")
     assert result.returncode == 2
     assert "Choose one scenario or --all" in result.stderr
+
+
+def test_terminal_report_exposes_the_phase_and_recovery_checks():
+    example = CLI.parent / "examples/early-interruption.json"
+    result = cli("report", str(example))
+    assert result.returncode == 0
+    assert "Expected Cut QEMU during early writes to B and recover A" in result.stdout
+    assert "Phase early-write" in result.stdout
+    assert "app healthy" in result.stdout
+    assert "data verified" in result.stdout
+    assert "/dev/vda2" in result.stdout

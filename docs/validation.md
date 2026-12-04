@@ -142,3 +142,23 @@ The two timing windows end at the guest's successful health confirmation. The ho
 The stripped ARM64 health executable is 18,384 bytes. Across the 36 boot checks, Linux reported 1,180–1,196 KiB peak RSS and 8.609–20.149 ms of CPU time for the health process. These measurements use `getrusage(RUSAGE_SELF)` and exclude application and RAUC child-process usage.
 
 Seven C unit cases passed in normal and AddressSanitizer plus UndefinedBehaviorSanitizer runs on both Apple Silicon macOS and Debian ARM64. The previous Alpine HVF and TCG smoke boots, malformed-reply and timeout controls, and signed A/B installation and untrusted-signer test passed again.
+
+## Phase-aware interruption suite
+
+On December 3, 2026, `firmware-test run --all` passed **35 supported trials** on an M2 Pro running QEMU 11.1.4. There were zero failed trials and zero skipped trials. Network interruption and insufficient storage were recorded as unsupported. The run took about 8 minutes 36 seconds across the recorded trial times.
+
+| Scenario | Passed | Slot B samples matching payload after stop | Recovery time per trial | Final root |
+| --- | ---: | --- | --- | --- |
+| Before inactive-slot writes | 3/3 | 0, 0, 0 of 96 | 3.299, 3.166, 3.306 s | v1/A |
+| Early inactive-slot writes | 3/3 | 8, 8, 8 of 96 | 3.240, 3.181, 3.187 s | v1/A |
+| Late inactive-slot writes | 3/3 | 64, 69, 64 of 96 | 3.192, 3.184, 3.195 s | v1/A |
+| Installed, before reboot | 3/3 | 96, 96, 96 of 96 | 3.188, 3.263, 3.168 s | v2/B |
+| Corrupted bundle | 3/3 | 0, 0, 0 of 96 | 3.160, 3.177, 3.322 s | v1/A |
+| Early-window control cut before writes | 3/3 detected | 0, 0, 0 of 96 | 3.297, 3.416, 3.353 s | v1/A |
+| Late-window control cut after installation | 3/3 detected | 96, 96, 96 of 96 | 3.453, 3.241, 3.328 s | v2/B |
+
+Recovery time starts before the second QEMU launch and ends after checking the booted device, application, counters, and data marker. The corruption trials use ordinary guest shutdown before restart. The interruption trials include QEMU exit status from SIGKILL in the report.
+
+Every early and late cut captured RAUC's `Copying image to rootfs.1` progress. The counts describe sampled 4 KiB blocks at one-MiB spacing. The full partition hash differed from both the prepared baseline and the complete signed payload. The pre-write case stopped in the pre-install handler after signature verification, with the baseline hash intact. The post-install case recorded RAUC success, B activated, A still mounted, and a complete image hash before cutting QEMU. In the corruption case, RAUC verified the signature and the guest kernel reported `verity: … data block 0 is corrupted`. RAUC returned a failure and the inactive partition hash matched the baseline. An independent read of all 15 disks that recovered on A reproduced their post-stop slot B hashes. [Example from the clean-checkout demo](../examples/early-interruption.json)
+
+The same run repeated the existing Alpine smoke and regression controls, the signed A/B and untrusted-signer workflow, healthy updates, application startup rollback, and heartbeat timeout rollback. Each trial used a new disk copy and flash image. The preserved suite report records the raw partition hashes and paths to install and recovery console logs.

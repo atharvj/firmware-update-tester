@@ -102,7 +102,7 @@ scripts/build-vm.sh stop
 scripts/demo.sh
 ```
 
-On ARM64 Ubuntu 24.04, you can build directly from a clean checkout. Install the build and emulation dependencies inside the Linux development environment.
+On Ubuntu 24.04 for ARM64 or x86-64, you can build directly from a clean checkout. Buildroot selects the pinned ARM64 cross-toolchain for the Linux host architecture. Install the build and emulation dependencies inside the Linux development environment.
 
 ```sh
 sudo apt-get update
@@ -128,3 +128,24 @@ The default complete suite repeats the interruption, corruption, phase controls,
 ./firmware-test report .work/late-write/report.json
 ./firmware-test report .work/late-write/report.json --format json
 ```
+
+### Setup measurements
+
+A clean GitHub clone on Apple Silicon macOS ran the cold quick start in 14.57 seconds using an explicitly supplied QEMU 11.1.4 executable. That time includes the verified Alpine download and guest boot. The checkout had no existing image cache. It used 89 MiB for the ISO and logs. Running the early interruption demo with the documented prebuilt artifact input took 10.30 seconds and added 53 MiB of allocated storage on APFS. [Actual demo report](../examples/early-interruption.json)
+
+The full source build needs more space and time. The recorded M2 Pro build of the pinned base guest took 16m20.709s. The Debian build disk used 8.3 GiB after assembling the failure fixture. Keep roughly 10 GiB free before building locally and additional room for retained trial disks. Results depend on the package cache, filesystem, and network.
+
+### Inspect an interrupted update
+
+Run the demo into a new directory. Compare RAUC's signature, pre-write, and copy messages with the recovery log and the disk evidence in the report.
+
+```sh
+scripts/demo.sh --output .work/my-interruption
+grep -E 'Verified inline signature|FUT_INSTALL|Copying image' \
+  .work/my-interruption/interrupt-early-write-1/install.serial.log
+grep -E 'FUT boot slot=|FUT_HEALTH result=ok|ROOT=vda2' \
+  .work/my-interruption/interrupt-early-write-1/recovery.serial.log
+./firmware-test report .work/my-interruption/report.json --format json
+```
+
+Find the three slot B hashes in the JSON. The post-stop hash should differ from both the prepared baseline and the complete payload. Check that the recovered Linux root is `/dev/vda2`, the release is `1.0.0`, and the persistent data comparison passed. Explain why RAUC had started copying B without having activated it.

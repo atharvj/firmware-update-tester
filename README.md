@@ -23,4 +23,4 @@ Build the reference artifacts using the [Buildroot and QEMU instructions](docs/b
 scripts/demo.sh
 ```
 
-Use `./firmware-test run --all` for the supported guest suite and `./firmware-test report <report.json>` to read a saved result. The reference system uses offline bundle media, a fixed virtual disk layout, and local development keys. A virtual termination does not measure hardware flash or physical power-loss behavior. [Architecture](docs/architecture.md) · [Validation results](docs/validation.md) · [MIT license](LICENSE)
+Use `./firmware-test run --all` for the supported guest suite and `./firmware-test report <report.json>` to read a saved result. The reference system uses offline bundle media, a fixed virtual disk layout, and local development keys. Physical flash and power-loss behavior require separate hardware tests. [Example JSON report](examples/early-interruption.json) · [Architecture](docs/architecture.md) · [Validation results](docs/validation.md) · [MIT license](LICENSE)

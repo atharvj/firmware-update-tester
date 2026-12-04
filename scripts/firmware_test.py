@@ -62,7 +62,16 @@ def terminal_report(report, root):
         release = entry["final_version"] or ""
         identity = f" [{' '.join(filter(None, (release, device)))}]" if device or release else ""
         print(f"{entry['status'].upper():11} {entry['scenario']} #{entry['trial']}{identity}{elapsed}")
-        print(f"  {entry['actual']}")
+        print(f"  Expected {entry['expected']}")
+        print(f"  Observed {entry['actual']}")
+        if entry["observed_phase"]:
+            print(f"  Phase {entry['observed_phase']}"
+                  f" · app {entry['application_health'] or 'n/a'}"
+                  f" · data {entry['persistent_data_integrity'] or 'n/a'}")
+        if entry["evidence"].get("control_detection"):
+            print(f"  Control {entry['evidence']['control_detection']}")
+        if entry["logs"]:
+            print(f"  Logs {entry['logs']}/")
     counts = {name: sum(e["status"] == name for e in report["results"])
               for name in ("passed", "failed", "skipped", "unsupported")}
     print(" · ".join(f"{count} {name}" for name, count in counts.items()))
@@ -179,6 +188,7 @@ def run_suite(args):
         "schema": 1, "started_at": datetime.now(timezone.utc).isoformat(),
         "platform": sys.platform, "results": [],
     }
+    temporary_report = output / ".report.json.tmp"
     for name in cases:
         kind, expected = DESCRIPTIONS[name]
         inputs = legacy if kind == "legacy" else artifacts
@@ -207,7 +217,8 @@ def run_suite(args):
                     record["status"] = "passed"
                 record["elapsed_ms"] = round((time.monotonic() - started) * 1000)
             report["results"].append(record)
-            (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+            temporary_report.write_text(json.dumps(report, indent=2) + "\n")
+            temporary_report.replace(output / "report.json")
     terminal_report(report, output)
     return suite_exit(report["results"], args.all)
 
