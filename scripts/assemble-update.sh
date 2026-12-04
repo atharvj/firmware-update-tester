@@ -8,6 +8,11 @@ work=${FUT_BUILD_DIR:-"$HOME/firmware-build"}
 output=$work/output
 keys=$work/keys
 artifacts=$work/artifacts
+case "${1:-}" in
+"") ;;
+--health) artifacts=$work/health-artifacts ;;
+*) printf 'Usage: %s [--health]\n' "$0" >&2; exit 2 ;;
+esac
 export PATH="$output/host/bin:$PATH:/usr/sbin:/sbin"
 
 if [ ! -f "$output/images/rootfs.tar" ] || [ ! -f "$output/images/u-boot.bin" ]; then
@@ -47,10 +52,38 @@ make_rootfs() {
         install -D -m 0644 "$1/images/Image" "$2/$3/boot/Image"
         install -D -m 0644 "$4" "$2/$3/etc/rauc/development.pem"
         printf "%s\n" "$5" > "$2/$3/etc/firmware-release"
+        if [ -n "$7" ]; then
+            cp -a "$7/." "$2/$3/"
+        fi
         mke2fs -q -t ext4 -F -m 0 -L "$3" -U "$6" -b 4096 \
             -O "^64bit,^metadata_csum_seed,^orphan_file" \
             -E lazy_itable_init=0,lazy_journal_init=0 -d "$2/$3" "$2/$3.ext4" 96M
-    ' sh "$output" "$stage" "$label" "$keys/trusted.pem" "$release" "$uuid"
+    ' sh "$output" "$stage" "$label" "$keys/trusted.pem" "$release" "$uuid" "$4"
+}
+
+make_health_rootfs() {
+    release=$1
+    label=$2
+    uuid=$3
+    calibration=$4
+    stall=$5
+    recovery=$6
+    binaries=$stage/$label-bin
+    overlay=$stage/$label-overlay
+    toolchain=$output/host/bin/aarch64-none-linux-gnu
+    make -C "$root/device" BUILD="$binaries" CC="$toolchain-gcc" RELEASE="$release" STALL="$stall"
+    "$toolchain-strip" --strip-unneeded "$binaries/fut-health" "$binaries/fut-app"
+    stat -c 'Guest binary %n %s bytes' "$binaries/fut-health" "$binaries/fut-app"
+    install -D -m 0755 "$binaries/fut-health" "$overlay/usr/sbin/fut-health"
+    install -D -m 0755 "$binaries/fut-app" "$overlay/usr/bin/fut-app"
+    install -D -m 0755 "$root/device/S90fut-health" "$overlay/etc/init.d/S90fut-health"
+    printf '%s\n' "$calibration" > "$overlay/etc/fut-calibration"
+    if [ "$recovery" = disabled ]; then
+        # Test fixture that deliberately omits the reboot after a genuine health failure.
+        sed -i -e 's/action=reboot/action=disabled/' -e 's|^    /sbin/reboot$|    exit 1|' \
+            "$overlay/etc/init.d/S90fut-health"
+    fi
+    make_rootfs "$release" "$label" "$uuid" "$overlay"
 }
 
 make_partition() {
@@ -63,9 +96,17 @@ make_partition() {
 }
 
 generate_signer trusted
-generate_signer untrusted
-make_rootfs 1.0.0 FUT_V1 f1500000-0000-4000-8000-000000000001
-make_rootfs 2.0.0 FUT_V2 f1500000-0000-4000-8000-000000000002
+if [ "${1:-}" = --health ]; then
+    make_health_rootfs 1.0.0 FUT_V1 f1500000-0000-4000-8000-000000000001 17 0 enabled
+    make_health_rootfs 2.0.0 FUT_V2 f1500000-0000-4000-8000-000000000002 23 0 enabled
+    make_health_rootfs 2.1.0 FUT_BAD f1500000-0000-4000-8000-000000000021 0 0 enabled
+    make_health_rootfs 2.2.0 FUT_STALL f1500000-0000-4000-8000-000000000022 23 1 enabled
+    make_health_rootfs 2.3.0 FUT_NOREBOOT f1500000-0000-4000-8000-000000000023 0 0 disabled
+else
+    generate_signer untrusted
+    make_rootfs 1.0.0 FUT_V1 f1500000-0000-4000-8000-000000000001 ""
+    make_rootfs 2.0.0 FUT_V2 f1500000-0000-4000-8000-000000000002 ""
+fi
 
 mkdir "$stage/boot" "$stage/empty" "$stage/bundle" "$stage/media"
 "$output/build/uboot-2026.01/tools/mkimage" -A arm64 -T script -C none \
@@ -91,11 +132,16 @@ dd if="$stage/FUT_V1.ext4" of="$stage/factory.img" bs=1M seek=17 conv=notrunc,sp
 dd if="$stage/FUT_DATA.ext4" of="$stage/factory.img" bs=1M seek=209 conv=notrunc,sparse status=none
 sgdisk --verify "$stage/factory.img"
 
-mv "$stage/FUT_V2.ext4" "$stage/bundle/rootfs.ext4"
-cat > "$stage/bundle/manifest.raucm" <<'EOF'
+make_bundle() {
+    release=$1
+    label=$2
+    signer=$3
+    filename=$4
+    mv "$stage/$label.ext4" "$stage/bundle/rootfs.ext4"
+    cat > "$stage/bundle/manifest.raucm" <<EOF
 [update]
 compatible=firmware-test-qemu-aarch64
-version=2.0.0
+version=$release
 
 [bundle]
 format=verity
@@ -103,12 +149,21 @@ format=verity
 [image.rootfs]
 filename=rootfs.ext4
 EOF
-
-for signer in trusted untrusted; do
     rauc --cert="$keys/$signer.pem" --key="$keys/$signer.key" \
-        bundle "$stage/bundle" "$stage/media/$signer.raucb"
-    rauc --keyring="$keys/$signer.pem" info "$stage/media/$signer.raucb"
-done
+        bundle "$stage/bundle" "$stage/media/$filename.raucb"
+    rauc --keyring="$keys/$signer.pem" info "$stage/media/$filename.raucb"
+}
+
+if [ "${1:-}" = --health ]; then
+    make_bundle 2.0.0 FUT_V2 trusted healthy
+    make_bundle 2.1.0 FUT_BAD trusted startup-failure
+    make_bundle 2.2.0 FUT_STALL trusted unresponsive
+    make_bundle 2.3.0 FUT_NOREBOOT trusted missing-reboot
+else
+    cp --reflink=auto --sparse=always "$stage/FUT_V2.ext4" "$stage/FUT_UNTRUSTED.ext4"
+    make_bundle 2.0.0 FUT_V2 trusted trusted
+    make_bundle 2.0.0 FUT_UNTRUSTED untrusted untrusted
+fi
 make_partition FUT_UPDATES 96M "$stage/media"
 cp "$output/images/u-boot.bin" "$stage/u-boot.bin"
 (

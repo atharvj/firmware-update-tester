@@ -1,0 +1,17 @@
+#!/bin/sh
+
+case "${1:-}" in
+start)
+    if /usr/sbin/fut-health boot; then
+        exit 0
+    fi
+    if counters=$(fw_printenv BOOT_ORDER BOOT_A_LEFT BOOT_B_LEFT); then
+        printf 'FUT_FAILURE_ENV\n%s\n' "$counters"
+    fi
+    printf 'FUT_RECOVERY action=reboot\n'
+    /sbin/reboot
+    ;;
+stop)
+    start-stop-daemon -K -q -p /run/fut-app.pid -x /usr/bin/fut-app
+    ;;
+esac
