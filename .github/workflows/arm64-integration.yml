@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   qemu:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
       FUT_BUILD_DIR: ${{ github.workspace }}/.work/linux-build
@@ -21,9 +21,9 @@ jobs:
         run: |
           sources=$(mktemp)
           cat > "$sources" <<'EOF'
-          deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble main universe
-          deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble-updates main universe
-          deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu noble-security main universe
+          deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu resolute main universe
+          deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu resolute-updates main universe
+          deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu resolute-security main universe
           EOF
           opts=(-o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=- \
             -o Acquire::https::Timeout=25 -o Acquire::Retries=1 -o Acquire::Languages=none)
@@ -45,7 +45,26 @@ jobs:
           scripts/assemble-update.sh --failure
           df -h .
       - name: Run the clean-checkout interruption demo
-        run: scripts/demo.sh --artifacts "$FUT_BUILD_DIR/failure-artifacts"
+        run: scripts/demo.sh --artifacts "$FUT_BUILD_DIR/failure-artifacts" --output .work/ci-demo
       - name: Run one trial per supported real-guest scenario
+        run: >-
+          ./firmware-test run --all --trials 1
+          --artifacts "$FUT_BUILD_DIR/failure-artifacts"
+          --legacy-artifacts "$FUT_BUILD_DIR/artifacts"
+          --output .work/ci-suite
+      - name: Show guest diagnostics for failed trials
+        if: failure()
         run: |
-          ./firmware-test run --all --trials 1 +            --artifacts "$FUT_BUILD_DIR/failure-artifacts" +            --legacy-artifacts "$FUT_BUILD_DIR/artifacts"
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          for directory in (Path(".work/ci-demo"), Path(".work/ci-suite")):
+              report = directory / "report.json"
+              if report.is_file():
+                  for entry in json.loads(report.read_text())["results"]:
+                      if entry["status"] == "failed" and entry["logs"]:
+                          for log in sorted((directory / entry["logs"]).glob("*.log")):
+                              print(log)
+                              print("\n".join(log.read_text(errors="replace").splitlines()[-60:]))
+          PY
