@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+
+case "${1:-}" in
+start)
+    mkdir -p /data
+    mount -t ext4 /dev/vda4 /data
+    mkdir -p /data/rauc
+    ;;
+stop)
+    umount /data
+    ;;
+esac
