@@ -1,0 +1,36 @@
+name: ARM64 QEMU integration
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qemu:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    env:
+      FUT_BUILD_DIR: ${{ github.workspace }}/.work/linux-build
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install build and emulator dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ca-certificates cpio curl e2fsprogs file flex gdisk git \
+            libarchive-tools libssl-dev openssl patch python3 python3-setuptools \
+            qemu-system-arm rsync unzip wget xz-utils zstd
+          df -h .
+          qemu-system-aarch64 --version
+      - name: Boot and verify Alpine Linux under TCG
+        run: python3 scripts/boot-smoke.py --accel tcg
+      - name: Build ARM64 Linux and RAUC artifacts
+        run: |
+          scripts/build-image.sh
+          scripts/assemble-update.sh
+          df -h .
+      - name: Run the signed A/B update and untrusted signer regression
+        run: python3 scripts/test-ab-update.py --artifacts "$FUT_BUILD_DIR/artifacts"
