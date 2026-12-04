@@ -24,3 +24,5 @@ scripts/demo.sh
 ```
 
 Use `./firmware-test run --all` for the supported guest suite and `./firmware-test report <report.json>` to read a saved result. The reference system uses offline bundle media, a fixed virtual disk layout, and local development keys. Physical flash and power-loss behavior require separate hardware tests. [Example JSON report](examples/early-interruption.json) · [Architecture](docs/architecture.md) · [Validation results](docs/validation.md) · [MIT license](LICENSE)
+
+GitHub Actions runs unit tests and static checks on pushes and pull requests. A separate, manually dispatched workflow builds the ARM64 guest and runs the Linux-supported QEMU suite. [CI coverage and results](docs/validation.md#github-actions)

@@ -23,7 +23,7 @@ QEMU starts U-Boot as firmware. U-Boot executes `boot.scr` from the boot partiti
 | `/dev/vda3` (`ROOT_B`) | 96 MiB | Initially empty, written by RAUC with the v2 ext4 root filesystem and kernel |
 | `/dev/vda4` (`DATA`) | 16 MiB | ext4 mounted at `/data` for state shared by both releases |
 | Second QEMU pflash bank | 64 MiB | U-Boot environment in its first 256 KiB sector |
-| `/dev/vdb` | 96 MiB | Read-only ext4 with the two test bundles |
+| `/dev/vdb` | 96 MiB | Read-only ext4 with the test bundles for the selected fixture |
 
 Linux concatenates both flash banks into `/dev/mtd0`. The environment location in [`fw_env.config`](../buildroot/board/overlay/etc/fw_env.config) is offset `0x04000000`, with environment and erase sizes of `0x40000`. The harness reads attempt counts from both boot stages and tests a Linux-written variable that U-Boot prints on the next start.
 

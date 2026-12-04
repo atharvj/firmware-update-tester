@@ -1,6 +1,6 @@
 # Build and test the A/B guest
 
-The build uses an isolated Debian 13 ARM64 VM. The update test starts a separate QEMU guest with no network interface. The builder's SSH port binds to loopback, and the builder has no host directory mounts.
+On macOS, the build uses an isolated Debian 13 ARM64 VM. The update test starts a separate QEMU guest with no network interface. The builder's SSH port binds to loopback, and the builder has no host directory mounts.
 
 ## Prerequisites
 
@@ -102,7 +102,7 @@ scripts/build-vm.sh stop
 scripts/demo.sh
 ```
 
-On Ubuntu 24.04 for ARM64 or x86-64, you can build directly from a clean checkout. Buildroot selects the pinned ARM64 cross-toolchain for the Linux host architecture. Install the build and emulation dependencies inside the Linux development environment.
+On Ubuntu 26.04 x86-64, you can build directly from a clean checkout. Buildroot selects the pinned ARM64 cross-toolchain for the Linux host architecture. Install the build and emulation dependencies inside the Linux development environment. Ubuntu 24.04 can build the images and run the Alpine smoke test. Its packaged QEMU 8.2.2 fails the writable-flash boot on U-Boot's first `saveenv`. If using that host, provide a newer QEMU with `--qemu` when running the update tests. [QEMU flash compatibility issue](https://gitlab.com/qemu-project/qemu/-/issues/2343) · [Upstream fix](https://github.com/qemu/qemu/commit/2563be6317fa9b5e661d79581538c704ecb90a1a)
 
 ```sh
 sudo apt-get update
@@ -133,7 +133,9 @@ The default complete suite repeats the interruption, corruption, phase controls,
 
 A clean GitHub clone on Apple Silicon macOS ran the cold quick start in 14.57 seconds using an explicitly supplied QEMU 11.1.4 executable. That time includes the verified Alpine download and guest boot. The checkout had no existing image cache. It used 89 MiB for the ISO and logs. Running the early interruption demo with the documented prebuilt artifact input took 10.30 seconds and added 53 MiB of allocated storage on APFS. [Actual demo report](../examples/early-interruption.json)
 
-The full source build needs more space and time. The recorded M2 Pro build of the pinned base guest took 16m20.709s. The Debian build disk used 8.3 GiB after assembling the failure fixture. Keep roughly 10 GiB free before building locally and additional room for retained trial disks. Results depend on the package cache, filesystem, and network.
+A separate source-only export ran the same cold smoke test in 28.12 seconds and the early interruption demo in 9.95 seconds. Together they used 142 MiB for the ISO, logs, and retained trial disk.
+
+The full source build needs more space and time. The recorded M2 Pro build of the pinned base guest took 16m20.709s. The Debian build disk used 8.3 GiB after assembling the failure fixture. Keep roughly 10 GiB free before building locally. The full repeated suite used another 3.1 GiB for its logs and retained trial disks on APFS. Results depend on the package cache, filesystem, and network.
 
 ### Inspect an interrupted update
 

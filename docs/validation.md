@@ -11,7 +11,7 @@ The HVF run downloaded and verified `alpine-virt-3.24.4-aarch64.iso` (93,464,576
 | HVF | host | 1.280 s | Valid reply, Linux power-down, exit 0 |
 | TCG | cortex-a57 | 2.595 s | Valid reply, Linux power-down, exit 0 |
 
-Each timing is from one smoke run and excludes image preparation. The test has been validated on Apple Silicon macOS. Linux host and CI validation are pending.
+Each timing is from one smoke run and excludes image preparation. The same smoke test also completed on hosted Ubuntu Linux using TCG.
 
 The HVF run produced the following serial output.
 
@@ -161,4 +161,10 @@ Recovery time starts before the second QEMU launch and ends after checking the b
 
 Every early and late cut captured RAUC's `Copying image to rootfs.1` progress. The counts describe sampled 4 KiB blocks at one-MiB spacing. The full partition hash differed from both the prepared baseline and the complete signed payload. The pre-write case stopped in the pre-install handler after signature verification, with the baseline hash intact. The post-install case recorded RAUC success, B activated, A still mounted, and a complete image hash before cutting QEMU. In the corruption case, RAUC verified the signature and the guest kernel reported `verity: … data block 0 is corrupted`. RAUC returned a failure and the inactive partition hash matched the baseline. An independent read of all 15 disks that recovered on A reproduced their post-stop slot B hashes. [Example from the clean-checkout demo](../examples/early-interruption.json)
 
-The same run repeated the existing Alpine smoke and regression controls, the signed A/B and untrusted-signer workflow, healthy updates, application startup rollback, and heartbeat timeout rollback. Each trial used a new disk copy and flash image. The preserved suite report records the raw partition hashes and paths to install and recovery console logs.
+The same run repeated the existing Alpine smoke and regression controls, the signed A/B and untrusted-signer workflow, healthy updates, application startup rollback, and heartbeat timeout rollback. Each update trial used a new disk copy and flash image. The preserved suite report records the raw partition hashes and paths to install and recovery console logs.
+
+## GitHub Actions
+
+The unit workflow runs on pushes and pull requests. The recorded run passed 26 Python tests, Ruff, seven native C checks, the same seven checks under AddressSanitizer and UndefinedBehaviorSanitizer, and GCC static analysis. [Unit workflow](../.github/workflows/quality.yml) · [Verified run](https://github.com/atharvj/firmware-update-tester/actions/runs/47264478877)
+
+The manually dispatched integration workflow passed on a standard GitHub-hosted Ubuntu 26.04 x86-64 runner using QEMU 10.2.1 under TCG. Dependency setup took 22 seconds, the smoke test took 2.943 seconds, and the source build and signed fixture assembly took 25m17s. The build step increased used disk space from 58 to 64 GiB in the runner's rounded `df` output. The early interruption demo passed, and the full hosted run reported 16 passed, zero failed, zero skipped, and three unsupported. The three unsupported cases were HVF, network interruption, and insufficient storage. The repeated timings above and HVF remain local Apple Silicon tests. [Integration workflow](../.github/workflows/arm64-integration.yml) · [Verified run](https://github.com/atharvj/firmware-update-tester/actions/runs/47264477913)
