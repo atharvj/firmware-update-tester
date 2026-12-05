@@ -77,8 +77,11 @@ class Console:
         return rb"^FUT_END_" + nonce.encode() + rb"=(\d+)\r*\n"
 
     def finish(self, end_pattern, timeout=60):
+        command = "RAUC installation" if self.install_progress is not None else "Guest command"
         try:
             output, match = self.expect(end_pattern, timeout)
+        except TimeoutError as error:
+            raise TimeoutError(f"{command} did not finish before the deadline. See the guest serial log.") from error
         finally:
             self.install_progress = None
         return int(match[1]), output.strip()
@@ -128,7 +131,12 @@ class Console:
 
 @contextmanager
 def guest(qemu, accel, artifacts, run_dir, tag, timeout=None, write_limit=None):
-    disk = f"if=virtio,format=raw,file={run_dir / 'device.img'}"
+    def drive_path(path):
+        # QEMU uses double commas inside a -drive option value.
+        return str(path).replace(",", ",,")
+
+    # Keep the serial console moving if the host cannot finish a block write.
+    disk = f"if=virtio,format=raw,werror=report,file={drive_path(run_dir / 'device.img')}"
     if write_limit is not None:
         disk += f",cache=writethrough,bps_wr={write_limit}"
     command = [
@@ -136,9 +144,9 @@ def guest(qemu, accel, artifacts, run_dir, tag, timeout=None, write_limit=None):
         "-m", "512M", "-smp", "1", "-display", "none", "-monitor", "none",
         "-serial", "stdio", "-nic", "none",
         "-bios", artifacts / "u-boot.bin",
-        "-drive", f"if=pflash,index=1,format=raw,file={run_dir / 'environment.img'}",
+        "-drive", f"if=pflash,index=1,format=raw,file={drive_path(run_dir / 'environment.img')}",
         "-drive", disk,
-        "-drive", f"if=virtio,format=raw,readonly=on,file={artifacts / 'FUT_UPDATES.ext4'}",
+        "-drive", f"if=virtio,format=raw,readonly=on,file={drive_path(artifacts / 'FUT_UPDATES.ext4')}",
     ]
     with (run_dir / f"{tag}.serial.log").open("wb", buffering=0) as serial, (
         run_dir / f"{tag}.qemu.log"
