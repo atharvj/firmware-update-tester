@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 from qemu_guest import (
-    CPUS, MEDIA, ROOT, env, guest, identity, mount_media, prepare_device, require, wait_for_boot,
+    CPUS, ROOT, env, guest, identity, mount_media, prepare_device, require, wait_for_boot,
 )
 
 
@@ -32,7 +32,7 @@ def verify_update(qemu, accel, artifacts, run_dir):
         )
         mount_media(console)
         before_hash = console.check("sha256sum /dev/vda3")
-        rc, log = console.run(f"rauc install {MEDIA}/untrusted.raucb", timeout=120)
+        rc, log = console.install("untrusted", timeout=120)
         require(rc != 0 and re.search(
             r"signature verification failed|certificate verify error|"
             r"self.signed certificate|unable to get local issuer certificate", log, re.IGNORECASE),
@@ -55,7 +55,8 @@ def verify_update(qemu, accel, artifacts, run_dir):
         require(env(console).get("BOOT_A_LEFT") == "3", "RAUC did not restore A's boot attempts")
 
         mount_media(console)
-        console.check(f"rauc install {MEDIA}/trusted.raucb", timeout=180)
+        status, log = console.install("trusted", timeout=180)
+        require(status == 0, f"Trusted bundle installation failed (exit {status}):\n{log}")
         require(console.check("sha256sum /dev/vda3") != before_hash,
                 "Trusted installation left the inactive partition unchanged")
         installed = env(console)

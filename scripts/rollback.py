@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 
-from qemu_guest import MEDIA, ROOT, SLOTS, env, guest, identity, login, mount_media
+from qemu_guest import ROOT, SLOTS, env, guest, identity, login, mount_media
 from qemu_guest import observe_boot, prepare_device, require
 
 SCENARIOS = {
@@ -43,6 +43,7 @@ def observe_health(console, slot, version, attempts, events, fallback=False):
     if fallback:
         require("FUT skip slot=B attempts=0" in selection_log,
                 "U-Boot did not report skipping exhausted slot B")
+        print("Automatic rollback: U-Boot skipped exhausted slot B", flush=True)
     started = time.monotonic()
     _, mount = console.expect(rb"^EXT4-fs \((vda[23])\): mounted filesystem")
     console.expect(rb"^VFS: Mounted root \(ext4 filesystem\)")
@@ -60,7 +61,8 @@ def observe_health(console, slot, version, attempts, events, fallback=False):
         "health_ms": int(duration), "health_cpu_us": int(cpu), "health_peak_rss_kib": int(rss),
     }
     events.append(event)
-    print(f"Linux {release} /dev/{root}, boot {boot_id}, health {result}/{reason} "
+    health = "healthy" if result == "ok" else f"failed ({reason})"
+    print(f"Linux {release} on slot {slot} (/dev/{root}): application {health} "
           f"in {duration} ms", flush=True)
     return event, started
 
@@ -75,7 +77,7 @@ def verify_result(event, expected_failure):
 def check_healthy(console, event, order, a_left, b_left, marker=None):
     verify_result(event, None)
     login(console)
-    require(identity(console, event["slot"], event["release"]) == event["boot_id"],
+    require(identity(console, event["slot"], event["release"], show=False) == event["boot_id"],
             "Linux shell and boot health reported different boot IDs")
     state = env(console)
     require(state == {"BOOT_ORDER": order, "BOOT_A_LEFT": str(a_left), "BOOT_B_LEFT": str(b_left)},
@@ -123,11 +125,13 @@ def run_trial(qemu, artifacts, trial_dir, scenario, record):
             f"printf '%s\\n' {marker} > /data/rollback-user-data && sync"
         )
         mount_media(console)
-        install = console.check(f"rauc install {MEDIA}/{bundle}.raucb", timeout=90)
-        require("Verified inline signature by " in install, "RAUC did not report signature verification")
+        status, install = console.install(bundle)
+        require(status == 0 and "Verified inline signature by " in install,
+                f"Expected a verified RAUC installation (exit {status}):\n{install}")
         require(env(console) == {"BOOT_ORDER": "B A", "BOOT_A_LEFT": "3", "BOOT_B_LEFT": "3"},
                 "RAUC did not activate slot B with three attempts")
         reboot_requested = time.monotonic()
+        print("Signed update activated on slot B; rebooting into the new release", flush=True)
         console.send("reboot")
         console.expect(rb"^reboot: Restarting system")
 

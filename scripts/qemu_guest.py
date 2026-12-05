@@ -19,6 +19,7 @@ SLOTS = {
     "B": ("vda3", "ROOT_B", "f1500000-0000-4000-8100-000000000003", "rootfs.1"),
 }
 MEDIA = "/mnt/fut-updates"
+RAUC_PROGRESS = re.compile(rb"^\s*(\d{1,3})% ([\w .-]+)$")
 
 
 def require(condition, message):
@@ -32,6 +33,7 @@ class Console:
         self.serial = serial
         self.deadline = deadline
         self.pending = b""
+        self.install_progress = None
         self.events = selectors.DefaultSelector()
         self.events.register(vm.stdout, selectors.EVENT_READ)
 
@@ -45,6 +47,8 @@ class Console:
         if not chunk:
             raise EOFError("QEMU serial closed")
         self.serial.write(chunk)
+        if self.install_progress is not None:
+            self.show_install_progress(chunk)
         self.pending += chunk
         require(len(self.pending) <= 4 * 1024 * 1024, "Serial response exceeded 4 MiB")
         return True
@@ -73,8 +77,32 @@ class Console:
         return rb"^FUT_END_" + nonce.encode() + rb"=(\d+)\r*\n"
 
     def finish(self, end_pattern, timeout=60):
-        output, match = self.expect(end_pattern, timeout)
+        try:
+            output, match = self.expect(end_pattern, timeout)
+        finally:
+            self.install_progress = None
         return int(match[1]), output.strip()
+
+    def begin_install(self, bundle):
+        print(f"RAUC installing {bundle}.raucb", flush=True)
+        self.install_progress = (b"", None, -10)
+        return self.begin(f"rauc install {MEDIA}/{bundle}.raucb")
+
+    def install(self, bundle, timeout=90):
+        return self.finish(self.begin_install(bundle), timeout)
+
+    def show_install_progress(self, chunk):
+        remainder, last_stage, last_percent = self.install_progress
+        *lines, remainder = (remainder + chunk).split(b"\n")
+        for line in lines:
+            match = RAUC_PROGRESS.fullmatch(line.rstrip(b"\r"))
+            if match:
+                percent = int(match[1])
+                stage = match[2]
+                if stage != last_stage or percent >= last_percent + 10:
+                    print(f"  RAUC {percent:3d}% {stage.decode()}", flush=True)
+                    last_stage, last_percent = stage, percent
+        self.install_progress = (remainder, last_stage, last_percent)
 
     def run(self, command, timeout=60):
         return self.finish(self.begin(command), timeout)
@@ -166,7 +194,7 @@ def env(console):
     return dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
 
 
-def identity(console, slot, version):
+def identity(console, slot, version, show=True):
     device, label, partuuid, rauc_slot = SLOTS[slot]
     identity_lines = console.check(
         "dev=$(awk '$5 == \"/\" {print $3; exit}' /proc/self/mountinfo) && "
@@ -186,7 +214,8 @@ def identity(console, slot, version):
     status = console.check("rauc status")
     require(re.search(rf"Booted from:\s+{re.escape(rauc_slot)}\s+\({slot}\)", status),
             f"RAUC did not report {rauc_slot} ({slot}):\n{status}")
-    print(f"Linux {version} is mounted from /dev/{device} ({label}), boot ID {boot_id[1]}", flush=True)
+    if show:
+        print(f"Linux {version} is mounted from /dev/{device} ({label}), boot ID {boot_id[1]}", flush=True)
     return boot_id[1]
 
 

@@ -4,7 +4,7 @@ import re
 import secrets
 import time
 
-from qemu_guest import MEDIA, env, guest, identity, mount_media, prepare_device, require
+from qemu_guest import env, guest, identity, mount_media, prepare_device, require
 from rollback import check_healthy, observe_health
 from slot_evidence import Layout, MIB, PhaseMismatch, SLOT_BYTES, SLOT_OFFSET, WINDOWS
 from slot_evidence import range_hash, validate_cut
@@ -72,7 +72,7 @@ def run_trial(qemu, artifacts, run_dir, scenario, record):
         if trigger == "pre-write":
             console.check("touch /run/fut-hold-prewrite")
         started = time.monotonic()
-        end_pattern = console.begin(f"rauc install {MEDIA}/{bundle}.raucb")
+        end_pattern = console.begin_install(bundle)
 
         if trigger == "verity-rejection":
             status, output = console.finish(end_pattern)
@@ -83,6 +83,7 @@ def run_trial(qemu, artifacts, run_dir, scenario, record):
             evidence["install_exit"] = status
             require(env(console) == {"BOOT_ORDER": "A B", "BOOT_A_LEFT": "3", "BOOT_B_LEFT": "0"},
                     "A rejected bundle changed boot state")
+            print("Bundle signature verified; dm-verity rejected corrupted data", flush=True)
             console.power_off()
         else:
             log, _ = console.expect(rb"^FUT_INSTALL phase=pre-write\r*\n")
@@ -115,6 +116,9 @@ def run_trial(qemu, artifacts, run_dir, scenario, record):
     validate_cut("pre-write" if trigger == "verity-rejection" else trigger,
                  observation, baseline, written, layout.target_sha256)
     record["observed_phase"] = trigger
+    if trigger != "verity-rejection":
+        print(f"QEMU interrupted during {trigger}: {observation[1]}/{len(layout.blocks)} "
+              "slot B samples match the update", flush=True)
     if expected_cut is not None and expected_cut != trigger:
         try:
             validate_cut(expected_cut, observation, baseline, written, layout.target_sha256)

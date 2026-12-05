@@ -1,4 +1,4 @@
-"""Scenario selection, execution and validation reports."""
+"""Test how an ARM64 Linux device recovers from a failed RAUC update."""
 
 import argparse
 from datetime import datetime, timezone
@@ -17,6 +17,7 @@ import ab_update
 import install_failures
 import rollback
 from qemu_guest import ROOT
+from report_view import html_report, terminal_report
 
 DESCRIPTIONS = {
     "boot": ("alpine", "Alpine ARM64 replies over serial under TCG and powers off"),
@@ -41,6 +42,24 @@ DESCRIPTIONS = {
 }
 ARTIFACTS = ("factory.img", "u-boot.bin", "FUT_UPDATES.ext4")
 REPEATED_HEALTH = ("healthy", "rollback")
+RUNS = ROOT / ".work/validation-runs"
+DEMOS = {
+    "rollback": "rollback",
+    "interruption": "interrupt-early-write",
+    "signature": "signed-update",
+    "corruption": "corrupted-bundle",
+}
+SCENARIO_GROUPS = {
+    "Guest smoke tests": ("boot", "boot-hvf"),
+    "Signed updates and signature rejection": ("signed-update", "healthy"),
+    "Automatic rollback": ("rollback", "timeout"),
+    "Installation interruptions": ("interrupt-before-write", "interrupt-early-write",
+                                  "interrupt-late-write", "interrupt-after-install"),
+    "Corrupted payload": ("corrupted-bundle",),
+    "Harness controls": ("boot-wrong-reply", "boot-timeout", "missing-reboot", "incorrect-rollback",
+                         "control-cut-too-early", "control-cut-too-late"),
+    "Outside the reference fixture": ("network-interruption", "insufficient-storage"),
+}
 
 
 def suite_exit(records, all_requested):
@@ -52,30 +71,6 @@ def suite_exit(records, all_requested):
     if "unsupported" in states and not all_requested:
         return 2
     return 0
-
-
-def terminal_report(report, root):
-    for entry in report["results"]:
-        recovery = entry["recovery_ms"]
-        elapsed = "" if recovery is None else f" ({recovery / 1000:.3f}s recovery)"
-        device = entry["active_partition"] or ""
-        release = entry["final_version"] or ""
-        identity = f" [{' '.join(filter(None, (release, device)))}]" if device or release else ""
-        print(f"{entry['status'].upper():11} {entry['scenario']} #{entry['trial']}{identity}{elapsed}")
-        print(f"  Expected {entry['expected']}")
-        print(f"  Observed {entry['actual']}")
-        if entry["observed_phase"]:
-            print(f"  Phase {entry['observed_phase']}"
-                  f" · app {entry['application_health'] or 'n/a'}"
-                  f" · data {entry['persistent_data_integrity'] or 'n/a'}")
-        if entry["evidence"].get("control_detection"):
-            print(f"  Control {entry['evidence']['control_detection']}")
-        if entry["logs"]:
-            print(f"  Logs {entry['logs']}/")
-    counts = {name: sum(e["status"] == name for e in report["results"])
-              for name in ("passed", "failed", "skipped", "unsupported")}
-    print(" · ".join(f"{count} {name}" for name, count in counts.items()))
-    print(f"Logs and JSON report in {root}")
 
 
 def boot_case(qemu, directory, name, record):
@@ -161,7 +156,7 @@ def reason_to_skip(name, kind, qemu, artifacts):
     if name == "boot-hvf" and sys.platform != "darwin":
         return "unsupported", "HVF is available on macOS"
     if qemu is None:
-        return "skipped", "Install qemu-system-aarch64 or specify --qemu"
+        return "skipped", "Install qemu-system-aarch64 or specify --qemu PATH (or set FUT_QEMU)"
     if kind != "alpine":
         needed = ARTIFACTS + (("slot-evidence.json",) if kind == "failure" else ())
         missing = [name for name in needed if not (artifacts / name).is_file()]
@@ -177,12 +172,14 @@ def run_suite(args):
     executable = shutil.which(args.qemu)
     qemu = str(Path(executable).absolute()) if executable else None
     if args.output is None:
-        base = ROOT / ".work/validation-runs"
-        base.mkdir(parents=True, exist_ok=True)
-        output = Path(tempfile.mkdtemp(prefix="run-", dir=base))
+        RUNS.mkdir(parents=True, exist_ok=True)
+        output = Path(tempfile.mkdtemp(prefix="run-", dir=RUNS))
     else:
         output = args.output.resolve()
-        output.mkdir(parents=True)
+        try:
+            output.mkdir(parents=True)
+        except FileExistsError as error:
+            raise ValueError(f"Output already exists: {output}. Choose a new directory for --output.") from error
     print(f"Run directory {output}", flush=True)
     report = {
         "schema": 1, "started_at": datetime.now(timezone.utc).isoformat(),
@@ -212,7 +209,7 @@ def run_suite(args):
                 try:
                     run_trial(kind, name, qemu, inputs, directory, record)
                 except (ValueError, OSError, EOFError, subprocess.SubprocessError) as error:
-                    record.update(status="failed", actual=str(error))
+                    record.update(status="failed", actual=str(error) or type(error).__name__)
                 else:
                     record["status"] = "passed"
                 record["elapsed_ms"] = round((time.monotonic() - started) * 1000)
@@ -223,40 +220,69 @@ def run_suite(args):
     return suite_exit(report["results"], args.all)
 
 
+def add_run_options(parser):
+    parser.add_argument("--qemu", default=os.environ.get("FUT_QEMU", "qemu-system-aarch64"),
+                        metavar="PATH", help="QEMU executable (default FUT_QEMU or qemu-system-aarch64)")
+    parser.add_argument("--artifacts", type=Path, default=ROOT / ".work/failure-artifacts",
+                        metavar="DIR", help="factory disk and signed health/failure fixtures")
+    parser.add_argument("--legacy-artifacts", type=Path, default=ROOT / ".work/ab-artifacts",
+                        metavar="DIR", help="signed-update fixture directory")
+    parser.add_argument("--output", type=Path, metavar="DIR", help="new directory for report and logs")
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, epilog=(
+        "Start with `firmware-test run boot`, then try `firmware-test demo rollback`. "
+        "Use `firmware-test list` to choose a scenario."
+    ))
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list", help="list scenarios")
     run = commands.add_parser("run", help="run a scenario or the supported guest suite")
-    run.add_argument("scenario", nargs="?", choices=DESCRIPTIONS)
+    run.add_argument("scenario", nargs="?", metavar="SCENARIO", help="name from `firmware-test list`")
     run.add_argument("--all", action="store_true", help="run all supported guest scenarios")
     run.add_argument("--trials", type=int, default=None,
                      help="repeat an individual test, or write-phase and repeated health tests in --all")
-    run.add_argument("--qemu", default="qemu-system-aarch64")
-    run.add_argument("--artifacts", type=Path, default=ROOT / ".work/failure-artifacts")
-    run.add_argument("--legacy-artifacts", type=Path, default=ROOT / ".work/ab-artifacts")
-    run.add_argument("--output", type=Path, help="new directory for the report and logs")
+    add_run_options(run)
+    demo = commands.add_parser("demo", help="run one real guest failure and show the outcome")
+    demo.add_argument("example", choices=DEMOS, nargs="?", default="rollback",
+                      help="failure to demonstrate (default rollback)")
+    add_run_options(demo)
     show = commands.add_parser("report", help="render a saved validation report")
-    show.add_argument("path", type=Path)
-    show.add_argument("--format", choices=("terminal", "json"), default="terminal")
+    show.add_argument("path", type=Path, nargs="?", help="JSON report (default most recent run)")
+    show.add_argument("--format", choices=("terminal", "json", "html"), default="terminal")
     args = parser.parse_args()
     if args.command == "list":
-        for name, (kind, description) in DESCRIPTIONS.items():
-            label = " [unsupported]" if kind == "unsupported" else ""
-            print(f"{name + label:36} {description}")
+        for group, names in SCENARIO_GROUPS.items():
+            print(f"{group}:")
+            for name in names:
+                kind, description = DESCRIPTIONS[name]
+                label = " [unsupported]" if kind == "unsupported" else ""
+                print(f"  {name + label:36} {description}")
+            print()
         return 0
     try:
         if args.command == "report":
-            report = json.loads(args.path.read_text())
-            if report.get("schema") != 1 or not isinstance(report.get("results"), list):
+            path = args.path or max(RUNS.glob("run-*/report.json"),
+                                   key=lambda file: file.stat().st_mtime_ns, default=None)
+            if path is None:
+                parser.error("No saved report found. Run a scenario or provide the path to report.json.")
+            report = json.loads(path.read_text())
+            if (not isinstance(report, dict) or report.get("schema") != 1
+                    or not isinstance(report.get("results"), list)):
                 parser.error("Expected a v1 validation report")
             if args.format == "json":
                 print(json.dumps(report, indent=2))
+            elif args.format == "html":
+                print(html_report(report))
             else:
-                terminal_report(report, args.path.parent)
+                terminal_report(report, path.parent)
             return 0
+        if args.command == "demo":
+            args.scenario, args.trials, args.all = DEMOS[args.example], 1, False
         if bool(args.scenario) == args.all:
             parser.error("Choose one scenario or --all")
+        if args.scenario is not None and args.scenario not in DESCRIPTIONS:
+            parser.error(f"Unknown scenario: {args.scenario}. Run `firmware-test list`.")
         if args.trials is None:
             args.trials = 3 if args.all else 1
         if args.trials < 1:

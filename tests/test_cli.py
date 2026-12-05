@@ -61,3 +61,37 @@ def test_terminal_report_exposes_the_phase_and_recovery_checks():
     assert "app healthy" in result.stdout
     assert "data verified" in result.stdout
     assert "/dev/vda2" in result.stdout
+    assert "slot A" in result.stdout
+    assert "QEMU restart to verified boot" in result.stdout
+
+
+def test_demo_selects_the_named_failure(tmp_path):
+    output = tmp_path / "output"
+    result = cli("demo", "corruption", "--qemu", str(tmp_path / "missing"), "--output", str(output))
+    assert result.returncode == 2
+    record = json.loads((output / "report.json").read_text())["results"][0]
+    assert record["scenario"] == "corrupted-bundle"
+
+
+def test_html_report_escapes_guest_output(tmp_path):
+    sample = json.loads((CLI.parent / "examples/early-interruption.json").read_text())
+    sample["results"][0]["actual"] = "<script>alert(1)</script>"
+    report = tmp_path / "untrusted.json"
+    report.write_text(json.dumps(sample))
+    result = cli("report", str(report), "--format", "html")
+    assert result.returncode == 0
+    assert "<script>" not in result.stdout
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in result.stdout
+    assert "QEMU restart to verified boot" in result.stdout
+
+
+def test_existing_run_output_is_preserved(tmp_path):
+    result = cli("run", "boot", "--output", str(tmp_path))
+    assert result.returncode == 2
+    assert "Choose a new directory for --output" in result.stderr
+
+
+def test_unknown_scenario_points_to_list():
+    result = cli("run", "no-such-failure")
+    assert result.returncode == 2
+    assert "firmware-test list" in result.stderr
