@@ -40,18 +40,12 @@ jobs:
           time ./firmware-test run boot
       - name: Build ARM64 Linux and RAUC artifacts
         run: |
-          scripts/build-image.sh
-          scripts/assemble-update.sh
-          scripts/assemble-update.sh --failure
+          ./firmware-test prepare --build
           df -h .
       - name: Run the clean-checkout interruption demo
-        run: scripts/demo.sh --artifacts "$FUT_BUILD_DIR/failure-artifacts" --output .work/ci-demo
+        run: ./firmware-test demo interruption --discard-disks --output .work/ci-demo
       - name: Run one trial per supported real-guest scenario
-        run: >-
-          ./firmware-test run --all --trials 1
-          --artifacts "$FUT_BUILD_DIR/failure-artifacts"
-          --legacy-artifacts "$FUT_BUILD_DIR/artifacts"
-          --output .work/ci-suite
+        run: ./firmware-test run --all --trials 1 --discard-disks --output .work/ci-suite
       - name: Show guest diagnostics for failed trials
         if: failure()
         run: |

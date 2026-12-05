@@ -17,6 +17,7 @@ import ab_update
 import install_failures
 import rollback
 from qemu_guest import ROOT
+import reference
 from report_view import html_report, terminal_report
 
 DESCRIPTIONS = {
@@ -161,13 +162,19 @@ def reason_to_skip(name, kind, qemu, artifacts):
         needed = ARTIFACTS + (("slot-evidence.json",) if kind == "failure" else ())
         missing = [name for name in needed if not (artifacts / name).is_file()]
         if missing:
-            return "skipped", f"Missing {', '.join(missing)} in {artifacts}; see docs/build-and-test.md"
+            return "skipped", (f"Missing {', '.join(missing)} in {artifacts}. "
+                               "Run `firmware-test prepare` or select an existing fixture directory.")
     return None
 
 
 def run_suite(args):
-    artifacts = args.artifacts.resolve()
-    legacy = args.legacy_artifacts.resolve()
+    prepared = args.reference or reference.REFERENCE
+    if args.reference or prepared.is_dir():
+        update_default, signature_default = prepared / "update", prepared / "signature"
+    else:
+        update_default, signature_default = ROOT / ".work/failure-artifacts", ROOT / ".work/ab-artifacts"
+    artifacts = (args.artifacts or update_default).resolve()
+    legacy = (args.legacy_artifacts or signature_default).resolve()
     cases = DESCRIPTIONS if args.all else (args.scenario,)
     executable = shutil.which(args.qemu)
     qemu = str(Path(executable).absolute()) if executable else None
@@ -212,6 +219,12 @@ def run_suite(args):
                     record.update(status="failed", actual=str(error) or type(error).__name__)
                 else:
                     record["status"] = "passed"
+                    if args.discard_disks:
+                        for name_to_remove in ("device.img", "environment.img"):
+                            try:
+                                (directory / name_to_remove).unlink(missing_ok=True)
+                            except OSError as error:
+                                print(f"Could not discard {name_to_remove}: {error}", file=sys.stderr)
                 record["elapsed_ms"] = round((time.monotonic() - started) * 1000)
             report["results"].append(record)
             temporary_report.write_text(json.dumps(report, indent=2) + "\n")
@@ -223,20 +236,31 @@ def run_suite(args):
 def add_run_options(parser):
     parser.add_argument("--qemu", default=os.environ.get("FUT_QEMU", "qemu-system-aarch64"),
                         metavar="PATH", help="QEMU executable (default FUT_QEMU or qemu-system-aarch64)")
-    parser.add_argument("--artifacts", type=Path, default=ROOT / ".work/failure-artifacts",
+    parser.add_argument("--reference", type=Path, metavar="DIR", help="prepared reference (default .work/reference)")
+    parser.add_argument("--artifacts", type=Path,
                         metavar="DIR", help="factory disk and signed health/failure fixtures")
-    parser.add_argument("--legacy-artifacts", type=Path, default=ROOT / ".work/ab-artifacts",
+    parser.add_argument("--legacy-artifacts", type=Path,
                         metavar="DIR", help="signed-update fixture directory")
     parser.add_argument("--output", type=Path, metavar="DIR", help="new directory for report and logs")
+    parser.add_argument("--discard-disks", action="store_true",
+                        help="keep reports and logs, remove disposable disk copies only for passing trials")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
-        "Start with `firmware-test run boot`, then try `firmware-test demo rollback`. "
+        "Run `firmware-test prepare`, then `firmware-test demo rollback`. "
         "Use `firmware-test list` to choose a scenario."
     ))
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list", help="list scenarios")
+    setup = commands.add_parser("prepare", help="download, import, or build the reference fixtures")
+    source = setup.add_mutually_exclusive_group()
+    source.add_argument("--build", action="store_true", help="build locally instead of downloading")
+    source.add_argument("--release", metavar="TAG", help=f"download this GitHub release (default {reference.RELEASE})")
+    source.add_argument("--archive", type=Path, metavar="FILE", help="import a local .tar.gz reference archive")
+    setup.add_argument("--sha256", metavar="DIGEST", help="expected SHA-256 for --archive")
+    setup.add_argument("--output", type=Path, default=reference.REFERENCE, metavar="DIR",
+                       help="fixture destination (default .work/reference)")
     run = commands.add_parser("run", help="run a scenario or the supported guest suite")
     run.add_argument("scenario", nargs="?", metavar="SCENARIO", help="name from `firmware-test list`")
     run.add_argument("--all", action="store_true", help="run all supported guest scenarios")
@@ -261,6 +285,9 @@ def main():
             print()
         return 0
     try:
+        if args.command == "prepare":
+            reference.prepare(args)
+            return 0
         if args.command == "report":
             path = args.path or max(RUNS.glob("run-*/report.json"),
                                    key=lambda file: file.stat().st_mtime_ns, default=None)
