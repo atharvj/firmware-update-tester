@@ -1,30 +1,37 @@
 # Firmware Update Tester
 
-Firmware Update Tester exercises RAUC A/B updates on real ARM64 Linux guests in QEMU. Embedded Linux developers and validation teams can use it to check which release boots after a rejected bundle, an application failure, or an interrupted installation.
+Test how an embedded Linux device recovers from a failed RAUC A/B update. The tester runs a real ARM64 guest in QEMU and checks what boots, whether the application responds, and whether user data survives.
 
-The reference suite covers trusted and untrusted signatures, corrupted bundle data, startup failure, a stalled health check, and abrupt QEMU termination before writes, during early and late writes, and after installation. The interruption tests check the raw inactive partition and verify the booted release, application health, boot counters, and persistent data after restart.
+```text
+$ ./firmware-test demo rollback
+RAUC installing startup-failure.raucb
+...
+U-Boot selected B, remaining attempts 0
+Linux 2.1.0 on slot B (/dev/vda3): application failed (application-exited) in 53 ms
+U-Boot selected A, remaining attempts 2
+Automatic rollback: U-Boot skipped exhausted slot B
+PASSED      rollback #1 [Linux 1.0.0, slot A, /dev/vda2]
+```
+
+[Watch the rollback demo](examples/rollback-demo.mp4) · [Watch an interrupted install](examples/terminal-demo.mp4)
 
 ## Quick start
 
-Use Python 3.10+, `curl`, `bsdtar`, and `qemu-system-aarch64`. On Apple Silicon macOS, Homebrew supplies QEMU. On Ubuntu, install `qemu-system-arm` and `libarchive-tools`.
+Use Python 3.10+, `curl`, and a recent `qemu-system-aarch64`. On Apple Silicon macOS, install QEMU with `brew install qemu`. On Ubuntu 26.04, install `qemu-system-arm` and `libarchive-tools`.
 
 ```sh
-./firmware-test list
-./firmware-test run boot
+git clone https://github.com/atharvj/firmware-update-tester.git
+cd firmware-update-tester
+./firmware-test prepare
+./firmware-test demo rollback
 ```
 
-The smoke test downloads and verifies an 89 MiB Alpine ISO, boots Linux, and checks a serial challenge-response. It saves a JSON report and logs under `.work/validation-runs/`. Use `--qemu /path/to/qemu-system-aarch64` to select an executable.
+`prepare` downloads and verifies the reference disks and bundles, about 146 MiB for v0.2.0. Use `prepare --build` to build them from source.
 
-## Run an interrupted update
+- `./firmware-test list` shows all scenarios. Try `demo interruption`, `demo signature`, or `demo corruption` to see the other failure paths.
+- `./firmware-test run --all --discard-disks` runs the full suite and keeps the JSON and serial logs.
+- `./firmware-test report` summarizes the latest run. Add `--format html > report.html` for an offline report.
 
-Build the reference artifacts using the [Buildroot and QEMU instructions](docs/build-and-test.md). Then run the reproducible early-write demonstration.
+QEMU termination tests virtual recovery. Physical power loss and flash durability require hardware tests.
 
-```sh
-scripts/demo.sh
-```
-
-Use `./firmware-test run --all` for the supported guest suite and `./firmware-test report <report.json>` to read a saved result. The reference system uses offline bundle media, a fixed virtual disk layout, and local development keys. Physical flash and power-loss behavior require separate hardware tests. [Example JSON report](examples/early-interruption.json) · [Architecture](docs/architecture.md) · [Validation results](docs/validation.md) · [MIT license](LICENSE)
-
-The recorded demo follows a real early-write cut through RAUC's copy log, the partial disk write, and a fresh boot into healthy slot A with the original data. [23-second terminal recording](examples/terminal-demo.mp4) · [Terminal transcript](examples/terminal-demo.txt) · [Matching report](examples/terminal-demo-report.json)
-
-GitHub Actions runs unit tests and static checks on pushes and pull requests. A separate, manually dispatched workflow builds the ARM64 guest and runs the Linux-supported QEMU suite. [CI coverage and results](docs/validation.md#github-actions)
+[Setup and troubleshooting](docs/build-and-test.md) · [Architecture](docs/architecture.md) · [Validation](docs/validation.md) · [License](LICENSE)

@@ -116,7 +116,7 @@ The update test uses TCG because the U-Boot probe with writable flash stopped on
 
 ## Device health and automatic rollback
 
-On December 3, 2026, the health suite passed **9 of 9 trials** on the Apple M2 Pro with QEMU 11.1.4 TCG, one vCPU, and 512 MiB guest RAM. The 36 observed Linux boots had distinct boot IDs. The test verified the actual mounted root device, release, bootloader state, and application response on successful boots. It also checked the persistent data marker after updates and recovery. [Build and run the suite](build-and-test.md#run-the-health-and-rollback-tests)
+On December 3, 2026, the health suite passed **9 of 9 trials** on the Apple M2 Pro with QEMU 11.1.4 TCG, one vCPU, and 512 MiB guest RAM. The 36 observed Linux boots had distinct boot IDs. The test verified the actual mounted root device, release, bootloader state, and application response on successful boots. It also checked the persistent data marker after updates and recovery. [Build and run the suite](build-and-test.md#run-the-validation-suite)
 
 | Scenario | Passed | Result |
 | --- | ---: | --- |
