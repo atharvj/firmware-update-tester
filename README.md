@@ -30,7 +30,7 @@ cd firmware-update-tester
 
 - `./firmware-test list` shows all scenarios. Try `demo interruption`, `demo signature`, or `demo corruption` to see the other failure paths.
 - `./firmware-test run --all --discard-disks` runs the full suite and keeps the JSON and serial logs.
-- `./firmware-test report` summarizes the latest run. Add `--format html > report.html` for an offline report.
+- `./firmware-test report` summarizes the latest run in the default output directory. Pass a custom `report.json` path for other runs. Add `--format html > report.html` for an offline report.
 
 QEMU termination tests virtual recovery. Physical power loss and flash durability require hardware tests.
 

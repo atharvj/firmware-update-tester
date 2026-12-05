@@ -31,6 +31,8 @@ sudo apt-get install -y --no-install-recommends \
 
 The build pins Debian's ARM64 cloud image, Buildroot 2026.02.3, Linux 6.18.7, U-Boot 2026.01, RAUC 1.15.2, and the Arm GNU Toolchain 14.2.rel1. The [release assets](https://github.com/atharvj/firmware-update-tester/releases/tag/v0.2.0) include the source and license material for the distributed guest. The factory disks include the public development trust certificate. The private signing material stays in the builder. [Buildroot license collection](https://buildroot.org/downloads/manual/manual.html#legal-info)
 
+Each fresh builder generates its own certificates. Rebuilt disks can differ due to signatures and filesystem metadata. The v0.2.0 fixture certificate is valid until December 4, 2027 UTC. If rebuilding after expiration, use a fresh builder or a new Linux `FUT_BUILD_DIR` to generate new development keys.
+
 ## Run the validation suite
 
 ```sh
