@@ -116,7 +116,7 @@ def validate_cut(phase, observation, before, after, target):
         )
 
 
-def write_layout(payload, destination):
+def write_layout(payload, destination, socketcan=False):
     if payload.stat().st_size != SLOT_BYTES:
         raise ValueError("The expected slot image must fill the reference 96 MiB partition")
     with payload.open("rb") as stream:
@@ -124,10 +124,13 @@ def write_layout(payload, destination):
                   for offset in sample_offsets()]
     if MARKER_SHA256 in blocks:
         raise ValueError("Payload and initial disk markers must differ")
-    destination.write_text(json.dumps({
+    document = {
         "schema": 1, "target_sha256": range_hash(payload, 0, SLOT_BYTES), "sample_sha256": blocks,
-    }, indent=2) + "\n")
+    }
+    if socketcan:
+        document["socketcan_protocol"] = 1
+    destination.write_text(json.dumps(document, indent=2) + "\n")
 
 
 if __name__ == "__main__":
-    write_layout(Path(sys.argv[1]), Path(sys.argv[2]))
+    write_layout(Path(sys.argv[1]), Path(sys.argv[2]), socketcan=sys.argv[3:] == ["--socketcan"])

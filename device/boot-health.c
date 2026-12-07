@@ -1,9 +1,11 @@
 #define _GNU_SOURCE
 #include "health.h"
+#include "can-socket.h"
 
 #include <errno.h>
 #include <inttypes.h>
 #include <limits.h>
+#include <net/if.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -176,6 +178,54 @@ static int write_pid(pid_t pid)
     return written > 0 && closed == 0 ? 0 : -1;
 }
 
+static const char *check_can(void)
+{
+    char interface[IF_NAMESIZE + 1];
+    if (read_value("/etc/fut-can.conf", interface, sizeof interface) != 0)
+        return errno == ENOENT ? NULL : "can-config";
+
+    int64_t started = monotonic_ms();
+    if (started < 0)
+        return "can-clock";
+    struct can_monitor monitor = { 0 };
+    struct rusage before = { 0 }, after = { 0 };
+    (void)getrusage(RUSAGE_SELF, &before);
+    const char *failure = NULL;
+    int fd = fut_can_receiver(interface);
+    pid_t source = 0;
+    char mode[20];
+    if (fd < 0) {
+        perror("fut-health: SocketCAN interface");
+        failure = "can-interface";
+    } else if (read_value("/etc/fut-can-source", mode, sizeof mode) == 0) {
+        /* The test peer sends its first frame only after the receiver is ready. */
+        char *arguments[] = { "/usr/bin/fut-can-device", interface, mode, NULL };
+        source = spawn(arguments);
+        if (source < 0)
+            failure = "can-source";
+    } else if (errno != ENOENT) {
+        failure = "can-config";
+    }
+    if (failure == NULL)
+        failure = fut_can_read(fd, &monitor);
+
+    int64_t elapsed = monotonic_ms() - started;
+    (void)getrusage(RUSAGE_SELF, &after);
+    int64_t cpu_us = (int64_t)(after.ru_utime.tv_sec - before.ru_utime.tv_sec +
+        after.ru_stime.tv_sec - before.ru_stime.tv_sec) * 1000000 +
+        after.ru_utime.tv_usec - before.ru_utime.tv_usec +
+        after.ru_stime.tv_usec - before.ru_stime.tv_usec;
+    printf("FUT_CAN result=%s reason=%s frames=%u last_seq=%u elapsed_ms=%" PRId64
+           " cpu_us=%" PRId64 " peak_rss_kib=%ld\n",
+           failure == NULL ? "ok" : "fail", failure == NULL ? "none" : failure,
+           monitor.accepted, (unsigned)monitor.sequence, elapsed, cpu_us, after.ru_maxrss);
+    fflush(stdout);
+    if (fd >= 0)
+        close(fd);
+    stop_child(source);
+    return failure;
+}
+
 static const char *confirm_boot(void)
 {
     char *arguments[] = { "/usr/bin/rauc", "status", "mark-good", NULL };
@@ -235,6 +285,8 @@ int main(int argc, char *argv[])
 
     if (failure == NULL)
         failure = check_app(expected, &child, id.release);
+    if (failure == NULL && boot)
+        failure = check_can();
     if (failure == NULL && boot) {
         int status;
         pid_t state = waitpid(child, &status, WNOHANG);

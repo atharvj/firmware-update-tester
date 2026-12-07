@@ -2,6 +2,11 @@
 
 case "${1:-}" in
 start)
+    if [ -f /etc/fut-can.conf ] && [ -f /etc/fut-can-source ]; then
+        # The shipped simulator uses vcan0. Other interfaces are provisioned externally.
+        ip link show dev vcan0 >/dev/null 2>&1 || ip link add dev vcan0 type vcan
+        ip link set dev vcan0 up
+    fi
     if /usr/sbin/fut-health boot; then
         exit 0
     fi

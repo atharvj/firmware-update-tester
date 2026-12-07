@@ -21,6 +21,11 @@ if [ ! -f "$output/images/rootfs.tar" ] || [ ! -f "$output/images/u-boot.bin" ];
     printf 'Run scripts/build-image.sh before assembling the update.\n' >&2
     exit 1
 fi
+if [ -n "$mode" ] && ! grep -qx 'CONFIG_CAN_VCAN=y' \
+    "$output/build/linux-6.18.7/.config"; then
+    printf 'The guest kernel lacks virtual CAN. Run make linux-reconfigure in the Buildroot output and rebuild.\n' >&2
+    exit 1
+fi
 mkdir -p "$keys" "$artifacts"
 chmod 700 "$keys"
 stage=$(mktemp -d "$work/assembly.XXXXXX")
@@ -74,9 +79,10 @@ make_health_rootfs() {
     overlay=$stage/$label-overlay
     toolchain=$output/host/bin/aarch64-none-linux-gnu
     make -C "$root/device" BUILD="$binaries" CC="$toolchain-gcc" RELEASE="$release" STALL="$stall"
-    "$toolchain-strip" --strip-unneeded "$binaries/fut-health" "$binaries/fut-app"
-    stat -c 'Guest binary %n %s bytes' "$binaries/fut-health" "$binaries/fut-app"
+    "$toolchain-strip" --strip-unneeded "$binaries/fut-health" "$binaries/fut-app" "$binaries/fut-can-device"
+    stat -c 'Guest binary %n %s bytes' "$binaries/fut-health" "$binaries/fut-app" "$binaries/fut-can-device"
     install -D -m 0755 "$binaries/fut-health" "$overlay/usr/sbin/fut-health"
+    install -D -m 0755 "$binaries/fut-can-device" "$overlay/usr/bin/fut-can-device"
     install -D -m 0755 "$binaries/fut-app" "$overlay/usr/bin/fut-app"
     install -D -m 0755 "$root/device/S90fut-health" "$overlay/etc/init.d/S90fut-health"
     printf '%s\n' "$calibration" > "$overlay/etc/fut-calibration"
@@ -165,7 +171,7 @@ EOF
 
 if [ -n "$mode" ]; then
     if [ "$mode" = --failure ]; then
-        python3 "$root/scripts/slot_evidence.py" "$stage/FUT_V2.ext4" "$stage/slot-evidence.json"
+        python3 "$root/scripts/slot_evidence.py" "$stage/FUT_V2.ext4" "$stage/slot-evidence.json" --socketcan
     fi
     make_bundle 2.0.0 FUT_V2 trusted healthy
     make_bundle 2.1.0 FUT_BAD trusted startup-failure
