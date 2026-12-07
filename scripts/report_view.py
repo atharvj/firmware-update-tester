@@ -20,7 +20,8 @@ def recovery_label(entry):
     if entry["recovery_ms"] is None:
         return ""
     scope = ("first failed boot selection to confirmed rollback"
-             if entry["scenario"] in ("rollback", "timeout") else "QEMU restart to verified boot")
+             if entry["scenario"] in ("rollback", "timeout", "data-mount-failure")
+             else "QEMU restart to verified boot")
     return f"{entry['recovery_ms'] / 1000:.3f} s ({scope})"
 
 

@@ -76,11 +76,12 @@ def run_trial(qemu, artifacts, run_dir, scenario, record):
 
         if trigger == "verity-rejection":
             status, output = console.finish(end_pattern)
-            require(status != 0 and "Verified inline signature by " in output
-                    and re.search(r"verity: .*corrupted|verity.*(integrity|corruption)", output,
-                                  re.IGNORECASE),
+            corruption = re.search(r"verity: .*corrupted|verity.*(integrity|corruption)", output, re.IGNORECASE)
+            require(status != 0 and "Verified inline signature by " in output and corruption,
                     f"Expected a verity rejection with a valid signature: {output}")
             evidence["install_exit"] = status
+            evidence["verified_signature"] = True
+            evidence["corruption_diagnostic"] = corruption.group()
             require(env(console) == {"BOOT_ORDER": "A B", "BOOT_A_LEFT": "3", "BOOT_B_LEFT": "0"},
                     "A rejected bundle changed boot state")
             print("Bundle signature verified; dm-verity rejected corrupted data", flush=True)

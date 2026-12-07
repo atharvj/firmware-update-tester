@@ -19,6 +19,8 @@ SCENARIOS = {
     "healthy": ("healthy", "2.0.0", None),
     "rollback": ("startup-failure", "2.1.0", "application-exited"),
     "timeout": ("unresponsive", "2.2.0", "heartbeat-timeout"),
+    "data-mount-failure": ("healthy", "2.0.0", "data-mount"),
+    "missing-slot-kernel": ("healthy", "2.0.0", None),
     "missing-reboot": ("missing-reboot", "2.3.0", "application-exited"),
     "incorrect-rollback": ("healthy", "2.0.0", "application-exited"),
 }
@@ -28,6 +30,7 @@ HEALTH_LINE = (
     rb"peak_rss_kib=(\d+)\r*\n"
 )
 REBOOT_TIMEOUT = 8
+BOOT_FAULTS = {"data-mount-failure": "etc/init.d/S20firmware-data", "missing-slot-kernel": "boot/Image"}
 
 
 class MissingRecovery(ValueError):
@@ -38,12 +41,16 @@ class HealthMismatch(ValueError):
     """A boot produced an unexpected health result."""
 
 
-def observe_health(console, slot, version, attempts, events, fallback=False):
+def observe_health(console, slot, version, attempts, events, fallback=False, missing_kernel=False):
     selection_log = observe_boot(console, slot, attempts)
     if fallback:
         require("FUT skip slot=B attempts=0" in selection_log,
                 "U-Boot did not report skipping exhausted slot B")
         print("Automatic rollback: U-Boot skipped exhausted slot B", flush=True)
+    if missing_kernel:
+        require(re.search(r"(?:failed to load|file not found).*?/boot/Image", selection_log, re.I),
+                "No observed U-Boot load failure for slot B's kernel")
+        print("U-Boot could not load slot B's kernel and selected slot A", flush=True)
     started = time.monotonic()
     _, mount = console.expect(rb"^EXT4-fs \((vda[23])\): mounted filesystem")
     console.expect(rb"^VFS: Mounted root \(ext4 filesystem\)")
@@ -61,8 +68,8 @@ def observe_health(console, slot, version, attempts, events, fallback=False):
         "health_ms": int(duration), "health_cpu_us": int(cpu), "health_peak_rss_kib": int(rss),
     }
     events.append(event)
-    health = "healthy" if result == "ok" else f"failed ({reason})"
-    print(f"Linux {release} on slot {slot} (/dev/{root}): application {health} "
+    health = "application healthy" if result == "ok" else f"health check failed ({reason})"
+    print(f"Linux {release} on slot {slot} (/dev/{root}): {health} "
           f"in {duration} ms", flush=True)
     return event, started
 
@@ -130,10 +137,26 @@ def run_trial(qemu, artifacts, trial_dir, scenario, record):
                 f"Expected a verified RAUC installation (exit {status}):\n{install}")
         require(env(console) == {"BOOT_ORDER": "B A", "BOOT_A_LEFT": "3", "BOOT_B_LEFT": "3"},
                 "RAUC did not activate slot B with three attempts")
+        if scenario in BOOT_FAULTS:
+            relative = BOOT_FAULTS[scenario]
+            target = f"/mnt/fut-fault/{relative}"
+            # Mutate only the candidate root within this disposable guest disk.
+            console.check("mkdir -p /mnt/fut-fault && mount -t ext4 /dev/vda3 /mnt/fut-fault && "
+                          f"test -f {target} && mv {target} /mnt/fut-fault/.fut-disabled && "
+                          f"test ! -e {target} && sync && umount /mnt/fut-fault")
+            record["fault_removed_from_slot_b"] = f"/{relative}"
+            print(f"Fault injected: disabled /{relative} on slot B", flush=True)
         reboot_requested = time.monotonic()
         print("Signed update activated on slot B; rebooting into the new release", flush=True)
         console.send("reboot")
         console.expect(rb"^reboot: Restarting system")
+
+        if scenario == "missing-slot-kernel":
+            recovered, _ = observe_health(console, "A", "1.0.0", 2, events, missing_kernel=True)
+            check_healthy(console, recovered, "B A", 3, 3, marker)
+            record["bootloader_load_failure"] = True
+            console.power_off()
+            return
 
         if scenario == "healthy":
             for boot in range(3):

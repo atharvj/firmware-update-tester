@@ -29,6 +29,8 @@ DESCRIPTIONS = {
     "healthy": ("health", "Confirm healthy v2 on B and keep it across two further boots"),
     "rollback": ("health", "Exhaust B's boot attempts after app startup failure and recover A"),
     "timeout": ("health", "Exhaust B's boot attempts after a socket timeout and recover A"),
+    "data-mount-failure": ("health", "Withhold confirmation when only slot B cannot mount DATA"),
+    "missing-slot-kernel": ("health", "Fall back to A when U-Boot cannot load B's kernel"),
     "missing-reboot": ("health", "Detect an unhealthy release that does not reboot"),
     "incorrect-rollback": ("health", "Detect unexpected health in a rollback test"),
     "interrupt-before-write": ("failure", "Cut QEMU before writing B and recover A"),
@@ -53,7 +55,7 @@ DEMOS = {
 SCENARIO_GROUPS = {
     "Guest smoke tests": ("boot", "boot-hvf"),
     "Signed updates and signature rejection": ("signed-update", "healthy"),
-    "Automatic rollback": ("rollback", "timeout"),
+    "Boot faults and rollback": ("rollback", "timeout", "data-mount-failure", "missing-slot-kernel"),
     "Installation interruptions": ("interrupt-before-write", "interrupt-early-write",
                                   "interrupt-late-write", "interrupt-after-install"),
     "Corrupted payload": ("corrupted-bundle",),
@@ -140,7 +142,7 @@ def run_trial(kind, name, qemu, artifacts, directory, record):
         boot = evidence["boots"][-1]
         control = evidence.get("control_detection")
         record.update(
-            observed_phase="boot-health",
+            observed_phase="bootloader-fallback" if name == "missing-slot-kernel" else "boot-health",
             actual=control or f"Verified release {boot['release']} on slot {boot['slot']}",
             recovery_ms=evidence.get("automatic_recovery_ms"), final_version=boot["release"],
             active_partition=f"/dev/{boot['root']}",

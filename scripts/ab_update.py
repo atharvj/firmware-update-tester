@@ -33,13 +33,15 @@ def verify_update(qemu, accel, artifacts, run_dir):
         mount_media(console)
         before_hash = console.check("sha256sum /dev/vda3")
         rc, log = console.install("untrusted", timeout=120)
-        require(rc != 0 and re.search(
+        rejection = re.search(
             r"signature verification failed|certificate verify error|"
-            r"self.signed certificate|unable to get local issuer certificate", log, re.IGNORECASE),
+            r"self.signed certificate|unable to get local issuer certificate", log, re.IGNORECASE)
+        require(rc != 0 and rejection,
             f"Expected signer rejection (exit {rc}):\n{log}")
-        require(env(console) == before, "Rejected bundle changed boot order or attempts")
-        require(console.check("sha256sum /dev/vda3") == before_hash,
-                "Rejected bundle changed the inactive partition")
+        after_rejection = env(console)
+        rejected_hash = console.check("sha256sum /dev/vda3")
+        require(after_rejection == before, "Rejected bundle changed boot order or attempts")
+        require(rejected_hash == before_hash, "Rejected bundle changed the inactive partition")
         print(f"RAUC rejected the untrusted signer (exit {rc}); slot B SHA-256 and boot state match",
               flush=True)
         console.power_off()
@@ -56,9 +58,10 @@ def verify_update(qemu, accel, artifacts, run_dir):
 
         mount_media(console)
         status, log = console.install("trusted", timeout=180)
-        require(status == 0, f"Trusted bundle installation failed (exit {status}):\n{log}")
-        require(console.check("sha256sum /dev/vda3") != before_hash,
-                "Trusted installation left the inactive partition unchanged")
+        require(status == 0 and "Verified inline signature by " in log,
+                f"Trusted bundle installation failed (exit {status}):\n{log}")
+        installed_hash = console.check("sha256sum /dev/vda3")
+        require(installed_hash != before_hash, "Trusted installation left the inactive partition unchanged")
         installed = env(console)
         require(installed == {"BOOT_ORDER": "B A", "BOOT_A_LEFT": "3", "BOOT_B_LEFT": "3"},
                 f"RAUC did not activate B: {installed}")
@@ -77,7 +80,12 @@ def verify_update(qemu, accel, artifacts, run_dir):
         "final_version": "2.0.0", "active_partition": "/dev/vda3",
         "persistent_data_integrity": "verified",
         "actual": "Rejected the untrusted signer, then booted the trusted release from B",
-        "evidence": {"boot_id": third_boot, "linux_environment": booted},
+        "evidence": {
+            "boot_id": third_boot, "linux_environment": booted, "slot_b_before": before_hash.split()[0],
+            "rejection": {"exit": rc, "diagnostic": rejection.group(), "boot_before": before,
+                          "boot_after": after_rejection, "slot_b_sha256": rejected_hash.split()[0]},
+            "activation": {"exit": status, "boot_environment": installed, "slot_b_sha256": installed_hash.split()[0]},
+        },
     }
 
 
