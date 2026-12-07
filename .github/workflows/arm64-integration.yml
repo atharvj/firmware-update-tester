@@ -2,6 +2,11 @@ name: ARM64 QEMU integration
 
 on:
   workflow_dispatch:
+    inputs:
+      build_from_source:
+        description: Build the fixtures from source instead of using the checked release images
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -39,13 +44,31 @@ jobs:
           test ! -e .work
           time ./firmware-test run boot
       - name: Build ARM64 Linux and RAUC artifacts
+        if: ${{ inputs.build_from_source }}
         run: |
           ./firmware-test prepare --build
           df -h .
+      - name: Download verified reference fixtures
+        if: ${{ !inputs.build_from_source }}
+        run: ./firmware-test prepare
       - name: Run the clean-checkout interruption demo
         run: ./firmware-test demo interruption --discard-disks --output .work/ci-demo
       - name: Run one trial per supported real-guest scenario
         run: ./firmware-test run --all --trials 1 --discard-disks --output .work/ci-suite
+      - name: Verify requirements against guest results
+        if: ${{ !cancelled() && hashFiles('.work/ci-suite/report.json') != '' }}
+        run: |
+          scripts/fetch-sysml.sh
+          ./firmware-test verify .work/ci-suite/report.json --format html > .work/ci-suite/requirements.html
+      - name: Upload actual verification evidence
+        if: ${{ !cancelled() && hashFiles('.work/ci-suite/requirements.html') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: requirements-verification
+          include-hidden-files: true
+          path: |
+            .work/ci-suite/requirements.html
+            .work/ci-suite/report.json
       - name: Show guest diagnostics for failed trials
         if: failure()
         run: |

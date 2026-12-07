@@ -2,6 +2,7 @@
 
 from collections import Counter
 from html import escape
+import json
 
 
 def summary(entries):
@@ -56,7 +57,76 @@ def terminal_report(report, root):
     print(f"Logs and JSON report in {root}")
 
 
-def html_report(report):
+def requirements_summary(assessment):
+    counts = Counter(row["status"] for row in assessment["requirements"])
+    return " · ".join(f"{counts[status]} {status}"
+                      for status in ("passed", "failed", "not-run", "inconclusive", "uncovered"))
+
+
+def terminal_requirements(assessment):
+    print(f"Requirements: {requirements_summary(assessment)}")
+    for row in assessment["requirements"]:
+        print(f"{row['id']} {row['status'].upper():12} {row['criterion']}")
+        if row["reason"]:
+            print(f"  {row['reason']}")
+        for case in row["verification"]:
+            print(f"  {case['case']}: {case['scenario']} ({case['status']})")
+            for trial in case["trials"]:
+                if trial["status"] != "passed":
+                    print(f"    Trial {trial['trial']}: {trial['status']} · {trial['observed']}")
+                    for check in trial["checks"]:
+                        if check["status"] != "passed":
+                            print(f"      {check['field']}: {check['status']} (observed {check['observed']!r})")
+
+
+def text(value):
+    return escape(str(value))
+
+
+def check_html(check):
+    observed = json.dumps(check["observed"], ensure_ascii=False)
+    expected = json.dumps(check["expected"], ensure_ascii=False)
+    compare = check["expected_field"]
+    if compare:
+        expected = f"{compare} ({expected})"
+    return (f"<li><code>{text(check['field'])}</code> {text(check['operation'])} {text(expected)}"
+            f" · observed {text(observed)} · {text(check['status'])}</li>")
+
+
+def procedure_html(case):
+    header = f"{case['case']} · {case['scenario']} · {case['status']}"
+    trials = []
+    for trial in case["trials"]:
+        checks = "".join(check_html(check) for check in trial["checks"])
+        location = f" · logs {trial['logs']}/" if trial["logs"] else ""
+        trials.append(f"<li>Trial {text(trial['trial'])} · {text(trial['status'])}{text(location)}"
+                      f"<p>{text(trial['observed'])}</p>" + (f"<ul>{checks}</ul>" if checks else "") + "</li>")
+    evidence = f"<ul>{''.join(trials)}</ul>" if trials else "<p>No recorded matching trial.</p>"
+    return f"<details><summary>{text(header)}</summary>{evidence}</details>"
+
+
+def requirement_section(assessment):
+    rows = []
+    for row in assessment["requirements"]:
+        components = ", ".join(row["components"]) or "—"
+        procedures = "".join(procedure_html(case) for case in row["verification"])
+        if not procedures:
+            procedures = f"<p>{text(row['reason'])}</p>"
+        rows.append(f"<tr><th scope='row'>{text(row['id'])}</th><td>{text(row['status'].title())}</td>"
+                    f"<td>{text(row['criterion'])}<p><code>{text(components)}</code></p></td><td>{procedures}</td></tr>")
+    model, source = assessment["model"], assessment["source"]
+    return f"""<section aria-labelledby="requirements"><h2 id="requirements">Requirements</h2>
+<p>{text(requirements_summary(assessment))}</p>
+<details><summary>Trace inputs</summary><p>Model {text(model['file'])} · {text(model['tool'])}</p>
+<p>Model SHA-256 <code>{text(model['sha256'])}</code></p>
+<p>Evidence {text(source['file'])} · SHA-256 <code>{text(source['sha256'])}</code></p></details>
+<div class="table" role="region" aria-label="Requirement trace results" tabindex="0">
+<table><thead><tr><th scope="col">ID</th><th scope="col">Result</th>
+<th scope="col">Acceptance criterion and components</th><th scope="col">Procedure and observed evidence</th></tr></thead>
+<tbody>{''.join(rows)}</tbody></table></div></section>"""
+
+
+def html_report(report, assessment=None):
     entries = report["results"]
     rows = []
     for entry in entries:
@@ -66,6 +136,8 @@ def html_report(report):
         items = "".join(f"<li>{escape(line)}</li>" for line in details(entry))
         rows.append(f"<tr><th scope='row'>{name}</th><td>{status}</td><td>{boot}</td>"
                     f"<td><details><summary>Evidence</summary><ul>{items}</ul></details></td></tr>")
+    trace = requirement_section(assessment) if assessment is not None else ""
+    trials_heading = "<h2>Scenario results</h2>" if trace else ""
     return f"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Firmware Update Tester validation</title>
@@ -76,9 +148,11 @@ def html_report(report):
   th, td {{ padding: .55rem; text-align: left; vertical-align: top; border-bottom: 1px solid GrayText; }}
   summary {{ cursor: pointer; }}
   li {{ white-space: pre-wrap; overflow-wrap: anywhere; }}
+  code {{ overflow-wrap: anywhere; }}
   .table {{ overflow: auto; }}
 </style>
 <main><h1>Firmware Update Tester validation</h1>
+{trace}{trials_heading}
 <p>{escape(summary(entries))}</p>
 <p>Started {escape(str(report.get('started_at', 'unknown')))} · Host {escape(str(report.get('platform', 'unknown')))}</p>
 <div class="table" role="region" aria-label="Validation trial results" tabindex="0">

@@ -2,6 +2,7 @@
 
 import argparse
 from datetime import datetime, timezone
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -15,10 +16,11 @@ import time
 
 import ab_update
 import install_failures
+import mbse
 import rollback
 from qemu_guest import ROOT
 import reference
-from report_view import html_report, terminal_report
+from report_view import html_report, terminal_report, terminal_requirements
 
 DESCRIPTIONS = {
     "boot": ("alpine", "Alpine ARM64 replies over serial under TCG and powers off"),
@@ -248,6 +250,15 @@ def add_run_options(parser):
                         help="keep reports and logs, remove disposable disk copies only for passing trials")
 
 
+def read_report(path):
+    raw = path.read_bytes()
+    report = json.loads(raw)
+    if (not isinstance(report, dict) or report.get("schema") != 1
+            or not isinstance(report.get("results"), list)):
+        raise ValueError("Expected a v1 validation report")
+    return report, sha256(raw).hexdigest()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
         "Run `firmware-test prepare`, then `firmware-test demo rollback`. "
@@ -276,6 +287,14 @@ def main():
     show = commands.add_parser("report", help="render a saved validation report")
     show.add_argument("path", type=Path, nargs="?", help="JSON report (default most recent run)")
     show.add_argument("--format", choices=("terminal", "json", "html"), default="terminal")
+    model = commands.add_parser("model", help="validate or render the SysML v2 model")
+    model.add_argument("action", choices=("check", "diagram"))
+    model.add_argument("--view", choices=("architecture", "lifecycle"), default="architecture",
+                       help="diagram to render as Mermaid")
+    verify = commands.add_parser("verify", help="trace actual guest evidence to system requirements")
+    verify.add_argument("path", type=Path, help="validation report.json from a guest run")
+    verify.add_argument("--format", choices=("terminal", "json", "html"), default="terminal")
+    verify.add_argument("--strict-coverage", action="store_true", help="also require evidence for deferred requirements")
     args = parser.parse_args()
     if args.command == "list":
         for group, names in SCENARIO_GROUPS.items():
@@ -287,6 +306,30 @@ def main():
             print()
         return 0
     try:
+        if args.command == "model":
+            if args.action == "diagram":
+                print(mbse.render_view(args.view), end="")
+            else:
+                trace = mbse.catalog(DESCRIPTIONS)
+                print(f"{trace['model']['tool']}: strict validation passed")
+                print(f"{len(trace['requirements'])} requirements · {len(trace['cases'])} executable procedures "
+                      f"· {len(trace['deferred'])} uncovered")
+                for identifier, reason in trace["deferred"].items():
+                    print(f"  {identifier}: {reason}")
+            return 0
+        if args.command == "verify":
+            report, digest = read_report(args.path)
+            trace = mbse.assess(mbse.catalog(DESCRIPTIONS), report)
+            trace["source"] = {"file": args.path.name, "sha256": digest}
+            if args.format == "json":
+                print(json.dumps(trace, indent=2))
+            elif args.format == "html":
+                print(html_report(report, trace))
+            else:
+                terminal_requirements(trace)
+            if any(trial["status"] == "failed" for trial in report["results"]):
+                return 1
+            return mbse.verification_exit(trace, args.strict_coverage)
         if args.command == "prepare":
             reference.prepare(args)
             return 0
@@ -295,10 +338,7 @@ def main():
                                    key=lambda file: file.stat().st_mtime_ns, default=None)
             if path is None:
                 parser.error("No saved report found. Run a scenario or provide the path to report.json.")
-            report = json.loads(path.read_text())
-            if (not isinstance(report, dict) or report.get("schema") != 1
-                    or not isinstance(report.get("results"), list)):
-                parser.error("Expected a v1 validation report")
+            report, _ = read_report(path)
             if args.format == "json":
                 print(json.dumps(report, indent=2))
             elif args.format == "html":
@@ -317,5 +357,5 @@ def main():
         if args.trials < 1:
             parser.error("--trials must be positive")
         return run_suite(args)
-    except (OSError, ValueError, KeyError, AttributeError) as error:
+    except (OSError, ValueError, KeyError, AttributeError, subprocess.SubprocessError) as error:
         parser.error(str(error))

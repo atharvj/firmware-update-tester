@@ -1,0 +1,149 @@
+{
+  "deferred": {
+    "FUT-011": "The guest has no watchdog. A hang before Linux health checks can require an external reset."
+  },
+  "checks": {
+    "healthyA": [
+      ["active_partition", "eq", "/dev/vda2"],
+      ["final_version", "eq", "1.0.0"],
+      ["application_health", "eq", "healthy"]
+    ],
+    "healthyB": [
+      ["active_partition", "eq", "/dev/vda3"],
+      ["final_version", "eq", "2.0.0"],
+      ["application_health", "eq", "healthy"]
+    ],
+    "data": [
+      ["persistent_data_integrity", "eq", "verified"]
+    ],
+    "terminated": [
+      ["evidence.preinstall_after_signature", "eq", true],
+      ["evidence.qemu_exit", "eq", -9]
+    ],
+    "partialB": [
+      ["evidence.slot_b_sha256", "differs", "evidence.baseline_sha256"],
+      ["evidence.slot_b_sha256", "differs", "evidence.target_sha256"]
+    ],
+    "retries": [
+      ["evidence.unsuccessful_boots", "eq", 3],
+      ["evidence.boots.*.slot", "eq", ["A", "B", "B", "B", "A"]],
+      ["evidence.boots.*.attempts_at_boot", "eq", [2, 2, 1, 0, 2]],
+      ["evidence.boots.*.result", "eq", ["ok", "fail", "fail", "fail", "ok"]],
+      ["evidence.boots.4.linux_environment.BOOT_B_LEFT", "eq", "0"]
+    ],
+    "trusted": [
+      ["active_partition", "eq", "/dev/vda3"],
+      ["final_version", "eq", "2.0.0"],
+      ["evidence.activation.exit", "eq", 0],
+      ["evidence.activation.boot_environment.BOOT_ORDER", "eq", "B A"],
+      ["evidence.activation.slot_b_sha256", "differs", "evidence.slot_b_before"]
+    ],
+    "untrusted": [
+      ["evidence.rejection.exit", "min", 1],
+      ["evidence.rejection.diagnostic", "present", true],
+      ["evidence.rejection.slot_b_sha256", "same", "evidence.slot_b_before"],
+      ["evidence.rejection.boot_before", "same", "evidence.rejection.boot_after"]
+    ],
+    "verity": [
+      ["evidence.install_exit", "min", 1],
+      ["evidence.verified_signature", "eq", true],
+      ["evidence.corruption_diagnostic", "present", true],
+      ["evidence.slot_b_sha256", "same", "evidence.baseline_sha256"]
+    ],
+    "preWrite": [
+      ["observed_phase", "eq", "pre-write"],
+      ["evidence.samples_after_stop.changed", "eq", 0],
+      ["evidence.slot_b_sha256", "same", "evidence.baseline_sha256"]
+    ],
+    "earlyWrite": [
+      ["observed_phase", "eq", "early-write"],
+      ["evidence.samples_after_stop.payload", "min", 8],
+      ["evidence.samples_after_stop.changed", "below", 24]
+    ],
+    "lateWrite": [
+      ["observed_phase", "eq", "late-write"],
+      ["evidence.samples_after_stop.payload", "min", 64],
+      ["evidence.samples_after_stop.changed", "below", 80]
+    ],
+    "committed": [
+      ["observed_phase", "eq", "installed"],
+      ["evidence.install_exit", "eq", 0],
+      ["evidence.slot_b_sha256", "same", "evidence.target_sha256"],
+      ["evidence.samples_after_stop.payload", "same", "evidence.samples_after_stop.total"],
+      ["evidence.boots.1.linux_environment.BOOT_B_LEFT", "eq", "3"]
+    ],
+    "confirmed": [
+      ["evidence.boots.*.slot", "eq", ["A", "B", "B", "B"]],
+      ["evidence.boots.*.result", "eq", ["ok", "ok", "ok", "ok"]],
+      ["evidence.boots.*.linux_environment.BOOT_B_LEFT", "eq", ["0", "3", "3", "3"]],
+      ["evidence.boots.1.application_probe", "present", true],
+      ["evidence.boots.2.application_probe", "present", true],
+      ["evidence.boots.3.application_probe", "present", true]
+    ],
+    "startup": [
+      ["evidence.boots.*.reason", "eq", ["none", "application-exited", "application-exited", "application-exited", "none"]]
+    ],
+    "timeout": [
+      ["evidence.boots.*.reason", "eq", ["none", "heartbeat-timeout", "heartbeat-timeout", "heartbeat-timeout", "none"]],
+      ["evidence.boots.1.health_ms", "min", 2000],
+      ["evidence.boots.2.health_ms", "min", 2000],
+      ["evidence.boots.3.health_ms", "min", 2000]
+    ],
+    "mountFault": [
+      ["evidence.fault_removed_from_slot_b", "eq", "/etc/init.d/S20firmware-data"],
+      ["evidence.boots.*.reason", "eq", ["none", "data-mount", "data-mount", "data-mount", "none"]]
+    ],
+    "kernelFault": [
+      ["evidence.fault_removed_from_slot_b", "eq", "/boot/Image"],
+      ["evidence.bootloader_load_failure", "eq", true],
+      ["evidence.boots.*.slot", "eq", ["A", "A"]],
+      ["evidence.boots.1.linux_environment.BOOT_B_LEFT", "eq", "3"]
+    ]
+  },
+  "procedures": {
+    "SignedInstall": {
+      "scenario": "signed-update",
+      "requirements": {"FUT-001": ["trusted"], "FUT-002": ["untrusted"]}
+    },
+    "VerityRejection": {
+      "scenario": "corrupted-bundle",
+      "requirements": {"FUT-003": ["verity", "healthyA"]}
+    },
+    "PreWriteInterruption": {
+      "scenario": "interrupt-before-write",
+      "requirements": {"FUT-004": ["terminated", "preWrite", "healthyA", "data"]}
+    },
+    "EarlyWriteInterruption": {
+      "scenario": "interrupt-early-write",
+      "requirements": {"FUT-004": ["terminated", "earlyWrite", "partialB", "healthyA", "data"]}
+    },
+    "LateWriteInterruption": {
+      "scenario": "interrupt-late-write",
+      "requirements": {"FUT-004": ["terminated", "lateWrite", "partialB", "healthyA", "data"]}
+    },
+    "CommittedInterruption": {
+      "scenario": "interrupt-after-install",
+      "requirements": {"FUT-005": ["terminated", "committed", "healthyB"]}
+    },
+    "HealthyUpgrade": {
+      "scenario": "healthy",
+      "requirements": {"FUT-006": ["healthyB", "confirmed"], "FUT-008": ["data"]}
+    },
+    "StartupFailure": {
+      "scenario": "rollback",
+      "requirements": {"FUT-007": ["healthyA", "retries", "startup"], "FUT-008": ["data"]}
+    },
+    "HeartbeatTimeout": {
+      "scenario": "timeout",
+      "requirements": {"FUT-007": ["healthyA", "retries", "timeout"], "FUT-008": ["data"]}
+    },
+    "MissingDataMount": {
+      "scenario": "data-mount-failure",
+      "requirements": {"FUT-009": ["healthyA", "retries", "mountFault"], "FUT-008": ["data"]}
+    },
+    "MissingKernel": {
+      "scenario": "missing-slot-kernel",
+      "requirements": {"FUT-010": ["healthyA", "kernelFault"], "FUT-008": ["data"]}
+    }
+  }
+}
