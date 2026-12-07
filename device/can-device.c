@@ -50,11 +50,22 @@ int main(int argc, char *argv[])
         frame.can_id++;
     if (mode == SHORT)
         frame.can_dlc--;
-    long interval = mode == DELAYED ? FUT_CAN_GAP_MS + 200 : FUT_CAN_PERIOD_MS;
+    printf("FUT_CAN_PEER mode=%s\n", modes[mode]);
+    fflush(stdout);
+    long interval = mode == DELAYED ? FUT_CAN_GAP_MS + 100 : FUT_CAN_PERIOD_MS;
+    unsigned count = 0;
     for (;;) {
-        if (mode != MISSING && write(fd, &frame, sizeof frame) != (ssize_t)sizeof frame) {
-            perror("fut-can-device: send");
-            break;
+        if (mode != MISSING) {
+            if (write(fd, &frame, sizeof frame) != (ssize_t)sizeof frame) {
+                perror("fut-can-device: send");
+                break;
+            }
+            if (count < 2) {
+                printf("FUT_CAN_TX id=%03x dlc=%u seq=%u\n", (unsigned)frame.can_id,
+                       (unsigned)frame.can_dlc, (unsigned)frame.data[1]);
+                fflush(stdout);
+                count++;
+            }
         }
         if (sleep_ms(interval) != 0) {
             perror("fut-can-device: interval");

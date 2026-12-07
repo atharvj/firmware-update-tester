@@ -22,7 +22,7 @@ CAN_SCENARIOS = {
     "can-invalid": ("invalid", "can-malformed", 0, 600, 0),
     "can-duplicate": ("duplicate", "can-duplicate", 90, 600, 1),
     "can-out-of-order": ("out-of-order", "can-out-of-order", 90, 600, 1),
-    "can-delayed": ("delayed", "can-gap-timeout", 300, 900, 1),
+    "can-delayed": ("delayed", "can-stale", 400, 900, 1),
     "can-unhealthy": ("unhealthy", "can-unhealthy", 0, 600, 0),
     "can-other-id": ("other-id", "can-startup-timeout", 600, 1700, 0),
     "can-short-frame": ("short", "can-malformed", 0, 600, 0),
@@ -90,6 +90,12 @@ def observe_health(console, slot, version, attempts, events, fallback=False, mis
             "result": result_can, "reason": reason_can, "frames": int(frames), "last_sequence": int(sequence),
             "elapsed_ms": int(elapsed), "cpu_us": int(cpu_can), "health_peak_rss_kib": int(rss_can),
         }
+        peer = re.search(r"^FUT_CAN_PEER mode=([a-z-]+)$", diagnostics, re.MULTILINE)
+        if peer:
+            event["can"]["peer"] = peer[1]
+        event["can"]["sent_ids"] = [
+            int(value, 16) for value in re.findall(r"^FUT_CAN_TX id=([0-9a-f]+) dlc=", diagnostics, re.MULTILINE)
+        ]
         print(f"SocketCAN on slot {slot}: {result_can} ({reason_can}), {frames} valid frames in {elapsed} ms",
               flush=True)
     events.append(event)
@@ -145,9 +151,12 @@ def watch_recovery(console, event):
 
 
 def check_can(event, scenario):
-    _, failure, minimum, maximum, frames = CAN_SCENARIOS[scenario]
+    peer, failure, minimum, maximum, frames = CAN_SCENARIOS[scenario]
     observation = event.get("can")
     require(observation is not None, f"No SocketCAN evidence on slot {event['slot']}")
+    require(observation.get("peer") == peer, f"SocketCAN test peer did not start: {observation}")
+    if scenario == "can-other-id":
+        require(observation["sent_ids"] == [0x322, 0x322], f"Unrelated CAN traffic was not observed: {observation}")
     expected = ("fail", failure) if failure else ("ok", "none")
     require((observation["result"], observation["reason"]) == expected and observation["frames"] == frames,
             f"Unexpected SocketCAN result: {observation}")

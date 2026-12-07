@@ -114,7 +114,8 @@ const char *fut_can_read(int fd, struct can_monitor *monitor)
             return "can-clock";
         if (now >= overall)
             return "can-window-timeout";
-        deadline = now + FUT_CAN_GAP_MS;
+        /* A late frame can arrive and be classified as stale before the silence deadline. */
+        deadline = now + FUT_CAN_GAP_DEADLINE_MS;
         if (deadline > overall)
             deadline = overall;
     }
