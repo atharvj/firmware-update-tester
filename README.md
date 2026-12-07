@@ -34,4 +34,4 @@ cd firmware-update-tester
 
 QEMU termination tests virtual recovery. Physical power loss and flash durability require hardware tests.
 
-[Setup and troubleshooting](docs/build-and-test.md) · [Architecture](docs/architecture.md) · [Validation](docs/validation.md) · [License](LICENSE)
+[Setup and troubleshooting](docs/build-and-test.md) · [Architecture](docs/architecture.md) · [SysML and requirements](docs/mbse.md) · [Validation](docs/validation.md) · [License](LICENSE)
