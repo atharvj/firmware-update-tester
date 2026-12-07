@@ -10,7 +10,7 @@ import tempfile
 from qemu_guest import ROOT
 
 REFERENCE = ROOT / ".work/reference"
-RELEASE = "v0.2.0"
+RELEASE = "v0.4.0"
 ARCHIVE = "reference-arm64.tar.gz"
 ASSETS = "https://github.com/atharvj/firmware-update-tester/releases/download"
 IMAGES = {"factory.img", "u-boot.bin", "FUT_UPDATES.ext4"}

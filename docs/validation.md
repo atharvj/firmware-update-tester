@@ -174,3 +174,31 @@ The manually dispatched integration workflow passed on a standard GitHub-hosted 
 On December 5, 2026, the M2 Pro reran the full suite with QEMU 11.1.4 using the two fixture sets built for v0.2.0. All 35 supported trials passed with zero failures and zero skips. Network interruption and insufficient storage were reported as unsupported. Summed trial time was 10m37s, and `--discard-disks` left 1.6 MiB of serial logs and JSON. The three startup-failure trials rolled back in 17.353–17.892 s from the first failed slot selection to confirmation. The heartbeat-timeout trial took 22.883 s over the same interval. The three early-write cuts took 4.498–4.712 s from QEMU restart through verification. These intervals measure different operations.
 
 The verified offline import checked the archive hash and every fixture checksum. Read-only guest inspection found the public development certificate and system configuration in both factory trust directories. The C checks and sanitizer runs passed all seven cases, and the Python suite passed 35 tests. [Recorded rollback demo](../examples/rollback-demo.mp4) · [Unit CI](https://github.com/atharvj/firmware-update-tester/actions/runs/47507410210)
+
+## SocketCAN boot verification
+
+On December 7, 2026, the M2 Pro ran the v0.4.0 Buildroot fixture on QEMU 11.1.4 in TCG mode with one guest CPU and 512 MiB of guest RAM. The healthy CAN scenario confirmed slot B on three consecutive boots, accepting four frames with sequence wrap in 324–331 ms. In all eight CAN fault trials, the signed candidate stayed unconfirmed across three B boots. U-Boot skipped the exhausted slot, and A passed its application and CAN checks with the original DATA marker intact.
+
+| Fault on slot B | Gate result | Detection across three boots | First B selection to healthy A |
+| --- | --- | ---: | ---: |
+| Missing peer messages | Startup timeout | 610 ms | 17.486 s |
+| Invalid payload | Malformed frame | 7–8 ms | 15.767 s |
+| Duplicate sequence | Duplicate | 112–114 ms | 15.873 s |
+| Out-of-order sequence | Out of order | 112–118 ms | 15.875 s |
+| Delayed frame | Received stale frame | 418–424 ms | 16.617 s |
+| Explicit unhealthy status | Unhealthy | 9 ms | 16.248 s |
+| Unrelated CAN ID | Startup timeout | 609–611 ms | 17.530 s |
+| Short frame | Malformed frame | 8 ms | 15.848 s |
+
+The complete Mac suite passed 46 trials with zero failures and zero skips in 13m04s of summed trial time. Network interruption and insufficient storage remained unsupported. OpenSysML v0.13.0 validated the model and its 20 procedures. The reports show 13 verified requirements and one uncovered watchdog requirement. A copy of the measured evidence with an incorrect CAN fault reason failed verification as expected. Unit checks passed 46 Python tests, Ruff, eight C checks in native and sanitizer builds, and hosted GCC static analysis. [Unit workflow run](https://github.com/atharvj/firmware-update-tester/actions/runs/47878878150)
+
+Across 35 measured CAN gate executions, the receive gate used 2.562–5.096 ms of CPU per boot. The containing health process had a peak RSS of 1,312–1,328 KiB. The stripped AArch64 health and simulator binaries were 22,480 and 18,424 bytes. The CPU timings exclude the peer. Rollback timing includes guest reboots. It uses a different start point from QEMU interruption recovery.
+
+```sh
+./firmware-test prepare --release v0.4.0 --output .work/reference-can
+./firmware-test run --all --reference .work/reference-can --discard-disks --output .work/can-validation
+./scripts/fetch-sysml.sh
+./firmware-test verify .work/can-validation/report.json --format html > requirements.html
+```
+
+[Raw guest results](https://github.com/atharvj/firmware-update-tester/releases/download/v0.4.0/report.json) · [Requirements report](https://github.com/atharvj/firmware-update-tester/releases/download/v0.4.0/requirements.html) · [Hosted integration](https://github.com/atharvj/firmware-update-tester/actions/runs/47878877190)

@@ -26,9 +26,10 @@ cd firmware-update-tester
 ./firmware-test demo rollback
 ```
 
-`prepare` downloads and verifies the reference disks and bundles, about 146 MiB for [v0.2.0](https://github.com/atharvj/firmware-update-tester/releases/tag/v0.2.0). Use `prepare --build` to build them from source.
+`prepare` downloads and verifies the reference disks and bundles from the [v0.4.0 release](https://github.com/atharvj/firmware-update-tester/releases/tag/v0.4.0). Use `prepare --build` to build them from source.
 
 - `./firmware-test list` shows all scenarios. Try `demo interruption`, `demo signature`, or `demo corruption` to see the other failure paths.
+- `./firmware-test demo can` installs a signed update, fails its virtual CAN health check, and verifies automatic recovery. [CAN protocol and setup](docs/socketcan.md)
 - `./firmware-test run --all --discard-disks` runs the full suite and keeps the JSON and serial logs.
 - `./firmware-test report` summarizes the latest run in the default output directory. Pass a custom `report.json` path for other runs. Add `--format html > report.html` for an offline report.
 

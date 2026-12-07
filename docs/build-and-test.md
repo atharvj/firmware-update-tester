@@ -2,9 +2,9 @@
 
 ## Downloads and local builds
 
-`./firmware-test prepare` downloads the versioned reference archive, verifies its SHA-256 and each fixture's internal checksum, and installs both fixture sets under `.work/reference`. Repeating the command verifies and reuses that directory. Use `--release TAG` to choose a release or `--output DIR` for a separate reference.
+`./firmware-test prepare` downloads the versioned reference archive, verifies its SHA-256 and each fixture's internal checksum, and installs both fixture sets under `.work/reference`. Repeating the command verifies and reuses that directory. Use `--release TAG` to choose a release or `--output DIR` for a separate reference. Older fixtures still run their original scenarios. [Use a separate reference directory to try SocketCAN](socketcan.md).
 
-For an offline import, use the archive and SHA-256 from the [release](https://github.com/atharvj/firmware-update-tester/releases/tag/v0.2.0).
+For an offline import, use the archive and SHA-256 from the [release](https://github.com/atharvj/firmware-update-tester/releases/tag/v0.4.0).
 
 ```sh
 ./firmware-test prepare --archive reference-arm64.tar.gz --sha256 "$(cut -d ' ' -f 1 reference-arm64.sha256)"
@@ -29,9 +29,18 @@ sudo apt-get install -y --no-install-recommends \
   rsync unzip wget xz-utils zstd
 ```
 
-The build pins Debian's ARM64 cloud image, Buildroot 2026.02.3, Linux 6.18.7, U-Boot 2026.01, RAUC 1.15.2, and the Arm GNU Toolchain 14.2.rel1. The [release assets](https://github.com/atharvj/firmware-update-tester/releases/tag/v0.2.0) include the source and license material for the distributed guest. The factory disks include the public development trust certificate. The private signing material stays in the builder. [Buildroot license collection](https://buildroot.org/downloads/manual/manual.html#legal-info)
+The build pins Debian's ARM64 cloud image, Buildroot 2026.02.3, Linux 6.18.7, U-Boot 2026.01, RAUC 1.15.2, and the Arm GNU Toolchain 14.2.rel1. The [release assets](https://github.com/atharvj/firmware-update-tester/releases/tag/v0.4.0) include the source and license material for the distributed guest. The factory disks include the public development trust certificate. The private signing material stays in the builder. [Buildroot license collection](https://buildroot.org/downloads/manual/manual.html#legal-info)
 
-Each fresh builder generates its own certificates. Rebuilt disks can differ due to signatures and filesystem metadata. The v0.2.0 fixture certificate is valid until December 4, 2027 UTC. If rebuilding after expiration, use a fresh builder or a new Linux `FUT_BUILD_DIR` to generate new development keys.
+If you reuse a Buildroot cache from before v0.4.0, reconfigure its Linux kernel once so it includes built-in CAN, CAN_RAW, and vcan:
+
+```sh
+# Run in the Linux build directory, or over scripts/build-vm.sh ssh from macOS.
+make -C buildroot-2026.02.3 O="$PWD/output" BR2_DL_DIR="$PWD/downloads" linux-reconfigure -j4
+```
+
+Then rerun `prepare --build`. A fresh build already enables these options.
+
+Each fresh builder generates its own certificates. Rebuilt disks can differ due to signatures and filesystem metadata. The v0.4.0 fixture certificate is valid until December 4, 2027 UTC. If rebuilding after expiration, use a fresh builder or a new Linux `FUT_BUILD_DIR` to generate new development keys.
 
 ## Run the validation suite
 

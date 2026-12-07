@@ -1,6 +1,6 @@
 # System model and requirements verification
 
-The [SysML v2 model](../model/firmware-update.sysml) describes the controller, ARM64 QEMU guest, RAUC, U-Boot, writable boot environment, A/B roots, persistent data, and C health check. Its state machine follows the reference A-to-B update through rejection, interruption, confirmed boot, retry, and fallback. Requirements have stable `FUT-NNN` identifiers and acceptance criteria. The `satisfy` and `verify` relationships connect them to components and verification cases.
+The [SysML v2 model](../model/firmware-update.sysml) describes the controller, ARM64 QEMU guest, RAUC, U-Boot, writable boot environment, A/B roots, persistent data, and the C boot health check with an optional SocketCAN peer and virtual bus. Its state machine follows the reference A-to-B update through rejection, interruption, confirmed boot, retry, and fallback. Requirements have stable `FUT-NNN` identifiers and acceptance criteria. The `satisfy` and `verify` relationships connect them to components and verification cases.
 
 ![Model-generated interconnection diagram of the update bench](mbse-architecture.png)
 
@@ -20,7 +20,7 @@ The installer pins the Apache-2.0 [OpenSysML v0.13.0](https://github.com/Open-MB
 
 The [procedure mapping](../model/verification.json) binds each modeled case to a real scenario and checks fields in its recorded results. For example, `FUT-007` requires both startup-exit and heartbeat-timeout cases, the B attempt sequence 2, 1, 0, and a healthy final boot on A. The gate reports **failed** for a failing trial or conflicting observation, **not run** for a missing scenario, **inconclusive** for missing evidence in an otherwise passing trial, and **uncovered** for an explicitly deferred requirement. An accidental coverage gap, missing requirement, or mismatched model link fails validation. `verify` exits 1 on failed evidence, 2 on incomplete evidence, and 0 when all covered requirements pass. Use `--strict-coverage` to make declared gaps fail the gate as well.
 
-The HTML report includes the model and input report digests, scenario names, trial results, logged observations, and the checks used for each criterion. The SysML state machine describes the design. The verdicts come from QEMU runs and recorded checks. The digests identify inputs and do not attest to their origin.
+The HTML report includes the model and input report digests, scenario names, trial results, logged observations, and the checks used for each criterion. `FUT-012` checks CAN before confirmation, `FUT-013` checks observed faults and their detection bounds, and `FUT-014` checks boot attempt exhaustion, healthy CAN on A, and DATA preservation. The SysML state machine describes the design. The verdicts come from QEMU runs and recorded checks. The digests identify inputs and do not attest to their origin.
 
 ## Recorded verification
 
@@ -35,6 +35,8 @@ Severity **S** rates impact before mitigation from 1 (minor) to 5 (loss of servi
 | Candidate hangs before userspace | No health-driven reboot. Device can stay unavailable with attempts remaining. | 5/2/5 | 50 | U-Boot records the attempt before handing off. The guest needs a watchdog or independent reset. **FUT-011 uncovered.** |
 | Shared DATA device is damaged | Both slots can fail their storage checks. A/B cannot restore shared data. | 5/2/4 | 40 | The health gate detects mount or I/O errors. Recovery from storage damage is outside the reference design. |
 | Boot environment becomes unreadable | Slot order or retry budget can be lost. | 5/2/4 | 40 | U-Boot saves counters in NOR. Tests check persistence across normal reboots and interruption, leaving flash corruption untested. |
+| Candidate peer stops or sends invalid telemetry | Candidate may start its application but cannot communicate reliably. | 4/3/2 | 24 | The optional gate requires four fresh and consecutive healthy messages. **FUT-012/013/014** exercise valid traffic and single-slot faults over Linux vcan. |
+| Shared CAN infrastructure is unavailable | Neither slot can confirm health. Rollback may leave the device unavailable. | 4/2/2 | 16 | Timeouts detect missing traffic. They cannot diagnose whether the bus or peer failed. The suite leaves shared-bus recovery unverified. |
 | Candidate application exits or stops replying | Userspace boots but cannot provide the service. | 4/3/2 | 24 | Health gate withholds confirmation and requests reset. **FUT-007** covers both errors and exhaustion. |
 | QEMU stops during inactive-slot write | Candidate image is incomplete. | 4/2/2 | 16 | RAUC activates the candidate only after installation; A remains usable. **FUT-004/005** cover pre-write, partial-write, and post-activation cuts. |
 | Only the candidate omits or breaks DATA setup | Candidate cannot serve data and might otherwise confirm. | 4/2/2 | 16 | **FUT-009** disables only B's mount script after installation. All three B boots fail health, and A returns with the DATA marker intact. |
@@ -42,4 +44,4 @@ Severity **S** rates impact before mitigation from 1 (minor) to 5 (loss of servi
 | Bundle has an untrusted signer | A release from the wrong source could be installed. | 5/2/1 | 10 | RAUC rejects the certificate and leaves B and boot state unchanged. **FUT-002**. |
 | Verity-protected bundle bytes are damaged | Invalid data could make B unbootable. | 4/2/1 | 8 | dm-verity rejects altered data under a valid signature. No B writes are observed in **FUT-003**. |
 
-The two new fault cases modify only the candidate root on a disposable guest disk. A missing DATA mount on B and failure of the shared DATA device have different effects. The new tests cover the former. The model and test suite cover virtual firmware and do not establish flash durability or hardware power-loss behavior.
+The DATA and missing-kernel cases modify only the candidate root on a disposable guest disk. A missing DATA mount on B and failure of the shared DATA device have different effects. The new tests cover the former. The model and test suite cover virtual firmware and do not establish flash durability or hardware power-loss behavior.
