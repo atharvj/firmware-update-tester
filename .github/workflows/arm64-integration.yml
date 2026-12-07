@@ -14,7 +14,7 @@ permissions:
 jobs:
   qemu:
     runs-on: ubuntu-26.04
-    timeout-minutes: 40
+    timeout-minutes: 55
     env:
       FUT_BUILD_DIR: ${{ github.workspace }}/.work/linux-build
     steps:
@@ -69,6 +69,7 @@ jobs:
           path: |
             .work/ci-suite/requirements.html
             .work/ci-suite/report.json
+            .work/ci-suite/can-*/*.log
       - name: Show guest diagnostics for failed trials
         if: failure()
         run: |

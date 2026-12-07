@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from firmware_test import suite_exit
+from firmware_test import ARTIFACTS, reason_to_skip, suite_exit
 
 CLI = Path(__file__).resolve().parents[1] / "firmware-test"
 
@@ -30,6 +30,7 @@ def test_list_marks_network_scenario_as_unsupported():
     assert result.returncode == 0
     assert "network-interruption [unsupported]" in result.stdout
     assert "interrupt-early-write" in result.stdout
+    assert "can-out-of-order" in result.stdout
 
 
 def test_missing_qemu_records_skip_and_returns_nonzero(tmp_path):
@@ -95,3 +96,15 @@ def test_unknown_scenario_points_to_list():
     result = cli("run", "no-such-failure")
     assert result.returncode == 2
     assert "firmware-test list" in result.stderr
+
+
+def test_can_requires_new_fixtures_without_disabling_original_scenarios(tmp_path):
+    for name in ARTIFACTS:
+        (tmp_path / name).touch()
+    metadata = tmp_path / "slot-evidence.json"
+    metadata.write_text('{"schema": 1}')
+    reason, message = reason_to_skip("can-missing", "health", "qemu", tmp_path)
+    assert reason == "unsupported" and "predate virtual CAN" in message
+    assert reason_to_skip("healthy", "health", "qemu", tmp_path) is None
+    metadata.write_text('{"schema": 1, "socketcan_protocol": 1}')
+    assert reason_to_skip("can-missing", "health", "qemu", tmp_path) is None

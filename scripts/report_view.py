@@ -21,7 +21,7 @@ def recovery_label(entry):
     if entry["recovery_ms"] is None:
         return ""
     scope = ("first failed boot selection to confirmed rollback"
-             if entry["scenario"] in ("rollback", "timeout", "data-mount-failure")
+             if entry["evidence"].get("automatic_recovery_ms") is not None
              else "QEMU restart to verified boot")
     return f"{entry['recovery_ms'] / 1000:.3f} s ({scope})"
 
@@ -39,6 +39,10 @@ def details(entry):
         yield f"Inactive slot samples matching update: {samples['payload']}/{samples['total']}"
     if failed_boots := evidence.get("unsuccessful_boots"):
         yield f"Failed boots before rollback: {failed_boots}"
+    for boot in evidence.get("boots", []):
+        if can := boot.get("can"):
+            yield (f"CAN slot {boot['slot']} (attempts {boot['attempts_at_boot']}) · {can['reason']} "
+                   f"· {can['frames']} valid frames · {can['elapsed_ms']} ms · {can['cpu_us']} µs CPU")
     if control := evidence.get("control_detection"):
         yield f"Control {control}"
     if entry["logs"]:

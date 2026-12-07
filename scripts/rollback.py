@@ -15,6 +15,18 @@ import time
 from qemu_guest import ROOT, SLOTS, env, guest, identity, login, mount_media
 from qemu_guest import observe_boot, prepare_device, require
 
+CAN_SCENARIOS = {
+    # Minimum and maximum gate duration in milliseconds; the margin allows guest scheduling overhead.
+    "can-healthy": ("normal", None, 300, 1700, 4),
+    "can-missing": ("missing", "can-startup-timeout", 600, 1700, 0),
+    "can-invalid": ("invalid", "can-malformed", 0, 600, 0),
+    "can-duplicate": ("duplicate", "can-duplicate", 90, 600, 1),
+    "can-out-of-order": ("out-of-order", "can-out-of-order", 90, 600, 1),
+    "can-delayed": ("delayed", "can-gap-timeout", 300, 900, 1),
+    "can-unhealthy": ("unhealthy", "can-unhealthy", 0, 600, 0),
+    "can-other-id": ("other-id", "can-startup-timeout", 600, 1700, 0),
+    "can-short-frame": ("short", "can-malformed", 0, 600, 0),
+}
 SCENARIOS = {
     "healthy": ("healthy", "2.0.0", None),
     "rollback": ("startup-failure", "2.1.0", "application-exited"),
@@ -23,11 +35,16 @@ SCENARIOS = {
     "missing-slot-kernel": ("healthy", "2.0.0", None),
     "missing-reboot": ("missing-reboot", "2.3.0", "application-exited"),
     "incorrect-rollback": ("healthy", "2.0.0", "application-exited"),
+    **{name: ("healthy", "2.0.0", case[1]) for name, case in CAN_SCENARIOS.items()},
 }
 HEALTH_LINE = (
     rb"^FUT_HEALTH result=(ok|fail) reason=([a-z-]+) slot=([AB]) root=(vda[23]) "
     rb"release=([\d.]+) boot_id=([a-f\d-]{36}) elapsed_ms=(\d+) cpu_us=(\d+) "
     rb"peak_rss_kib=(\d+)\r*\n"
+)
+CAN_LINE = (
+    r"^FUT_CAN result=(ok|fail) reason=([a-z-]+) frames=(\d+) last_seq=(\d+) "
+    r"elapsed_ms=(\d+) cpu_us=(\d+) peak_rss_kib=(\d+)$"
 )
 REBOOT_TIMEOUT = 8
 BOOT_FAULTS = {"data-mount-failure": "etc/init.d/S20firmware-data", "missing-slot-kernel": "boot/Image"}
@@ -54,7 +71,7 @@ def observe_health(console, slot, version, attempts, events, fallback=False, mis
     started = time.monotonic()
     _, mount = console.expect(rb"^EXT4-fs \((vda[23])\): mounted filesystem")
     console.expect(rb"^VFS: Mounted root \(ext4 filesystem\)")
-    _, match = console.expect(HEALTH_LINE)
+    diagnostics, match = console.expect(HEALTH_LINE)
     result, reason, chosen, root, release, boot_id, duration, cpu, rss = (
         value.decode() for value in match.groups()
     )
@@ -67,6 +84,14 @@ def observe_health(console, slot, version, attempts, events, fallback=False, mis
         "attempts_at_boot": attempts, "result": result, "reason": reason,
         "health_ms": int(duration), "health_cpu_us": int(cpu), "health_peak_rss_kib": int(rss),
     }
+    if can := re.search(CAN_LINE, diagnostics, re.MULTILINE):
+        result_can, reason_can, frames, sequence, elapsed, cpu_can, rss_can = can.groups()
+        event["can"] = {
+            "result": result_can, "reason": reason_can, "frames": int(frames), "last_sequence": int(sequence),
+            "elapsed_ms": int(elapsed), "cpu_us": int(cpu_can), "health_peak_rss_kib": int(rss_can),
+        }
+        print(f"SocketCAN on slot {slot}: {result_can} ({reason_can}), {frames} valid frames in {elapsed} ms",
+              flush=True)
     events.append(event)
     health = "application healthy" if result == "ok" else f"health check failed ({reason})"
     print(f"Linux {release} on slot {slot} (/dev/{root}): {health} "
@@ -119,6 +144,18 @@ def watch_recovery(console, event):
         raise MissingRecovery(f"No guest reboot within {REBOOT_TIMEOUT} seconds") from error
 
 
+def check_can(event, scenario):
+    _, failure, minimum, maximum, frames = CAN_SCENARIOS[scenario]
+    observation = event.get("can")
+    require(observation is not None, f"No SocketCAN evidence on slot {event['slot']}")
+    expected = ("fail", failure) if failure else ("ok", "none")
+    require((observation["result"], observation["reason"]) == expected and observation["frames"] == frames,
+            f"Unexpected SocketCAN result: {observation}")
+    require(minimum <= observation["elapsed_ms"] <= maximum, f"Unexpected SocketCAN latency: {observation}")
+    if failure is None:
+        require(observation["last_sequence"] == 1, f"CAN sequence did not wrap as expected: {observation}")
+
+
 def run_trial(qemu, artifacts, trial_dir, scenario, record):
     bundle, version, failure = SCENARIOS[scenario]
     events = record["boots"]
@@ -131,12 +168,29 @@ def run_trial(qemu, artifacts, trial_dir, scenario, record):
             "grep -q '^/dev/vda4 /data ext4 ' /proc/mounts && "
             f"printf '%s\\n' {marker} > /data/rollback-user-data && sync"
         )
+        if scenario in CAN_SCENARIOS:
+            console.check("test -x /usr/bin/fut-can-device && "
+                          "printf '%s\\n' vcan0 > /etc/fut-can.conf && "
+                          "printf '%s\\n' normal > /etc/fut-can-source && sync")
+        else:
+            require("can" not in factory, "The optional CAN gate ran on a default boot")
         mount_media(console)
         status, install = console.install(bundle)
         require(status == 0 and "Verified inline signature by " in install,
                 f"Expected a verified RAUC installation (exit {status}):\n{install}")
         require(env(console) == {"BOOT_ORDER": "B A", "BOOT_A_LEFT": "3", "BOOT_B_LEFT": "3"},
                 "RAUC did not activate slot B with three attempts")
+        if scenario in CAN_SCENARIOS:
+            mode = CAN_SCENARIOS[scenario][0]
+            # The signed root stays intact through installation. Configure only the disposable
+            # guest's peer after RAUC installed the candidate; never change U-Boot state.
+            console.check("mkdir -p /mnt/fut-fault && mount -t ext4 /dev/vda3 /mnt/fut-fault && "
+                          "test -x /mnt/fut-fault/usr/bin/fut-can-device && "
+                          "printf '%s\\n' vcan0 > /mnt/fut-fault/etc/fut-can.conf && "
+                          f"printf '%s\\n' {mode} > /mnt/fut-fault/etc/fut-can-source && "
+                          "sync && umount /mnt/fut-fault")
+            record.update(can_peer_mode=mode, signed_install=True)
+            print(f"Configured slot B's virtual CAN peer: {mode}", flush=True)
         if scenario in BOOT_FAULTS:
             relative = BOOT_FAULTS[scenario]
             target = f"/mnt/fut-fault/{relative}"
@@ -158,10 +212,14 @@ def run_trial(qemu, artifacts, trial_dir, scenario, record):
             console.power_off()
             return
 
-        if scenario == "healthy":
+        if scenario in ("healthy", "can-healthy"):
             for boot in range(3):
                 updated, _ = observe_health(console, "B", version, 2, events)
                 check_healthy(console, updated, "B A", 3, 3, marker)
+                if scenario == "can-healthy":
+                    check_can(updated, scenario)
+                else:
+                    require("can" not in updated, "CAN must stay opt-in")
                 if boot < 2:
                     console.send("reboot")
                     console.expect(rb"^reboot: Restarting system")
@@ -176,6 +234,8 @@ def run_trial(qemu, artifacts, trial_dir, scenario, record):
                     verify_result(updated, failure)
                     if failure == "heartbeat-timeout":
                         require(updated["health_ms"] >= 2000, "The app timeout fired too early")
+                    if scenario in CAN_SCENARIOS:
+                        check_can(updated, scenario)
                     watch_recovery(console, updated)
                 except HealthMismatch as error:
                     if scenario != "incorrect-rollback" or updated["result"] != "ok":
@@ -199,6 +259,8 @@ def run_trial(qemu, artifacts, trial_dir, scenario, record):
                 record["automatic_recovery_ms"] = round((confirmed_at - recovery_started) * 1000)
                 record["upgrade_reboot_to_recovery_ms"] = round((confirmed_at - reboot_requested) * 1000)
                 check_healthy(console, recovered, "B A", 3, 0, marker)
+                if scenario in CAN_SCENARIOS:
+                    check_can(recovered, "can-healthy")
                 record["unsuccessful_boots"] = sum(
                     boot["slot"] == "B" and boot["result"] == "fail" for boot in events
                 )

@@ -35,6 +35,15 @@ DESCRIPTIONS = {
     "missing-slot-kernel": ("health", "Fall back to A when U-Boot cannot load B's kernel"),
     "missing-reboot": ("health", "Detect an unhealthy release that does not reboot"),
     "incorrect-rollback": ("health", "Detect unexpected health in a rollback test"),
+    "can-healthy": ("health", "Confirm slot B after four fresh, in-order SocketCAN frames"),
+    "can-missing": ("health", "Reject slot B when no CAN frames arrive and recover A"),
+    "can-invalid": ("health", "Reject a malformed CAN payload and recover A"),
+    "can-duplicate": ("health", "Reject a duplicate CAN sequence and recover A"),
+    "can-out-of-order": ("health", "Reject an out-of-order CAN sequence and recover A"),
+    "can-delayed": ("health", "Reject a late CAN heartbeat and recover A"),
+    "can-unhealthy": ("health", "Reject an explicit unhealthy CAN status and recover A"),
+    "can-other-id": ("health", "Ignore unrelated CAN traffic, time out and recover A"),
+    "can-short-frame": ("health", "Reject an incorrect CAN frame length and recover A"),
     "interrupt-before-write": ("failure", "Cut QEMU before writing B and recover A"),
     "interrupt-early-write": ("failure", "Cut QEMU during early writes to B and recover A"),
     "interrupt-late-write": ("failure", "Cut QEMU during later writes to B and recover A"),
@@ -51,6 +60,7 @@ RUNS = ROOT / ".work/validation-runs"
 DEMOS = {
     "rollback": "rollback",
     "interruption": "interrupt-early-write",
+    "can": "can-missing",
     "signature": "signed-update",
     "corruption": "corrupted-bundle",
 }
@@ -61,6 +71,7 @@ SCENARIO_GROUPS = {
     "Installation interruptions": ("interrupt-before-write", "interrupt-early-write",
                                   "interrupt-late-write", "interrupt-after-install"),
     "Corrupted payload": ("corrupted-bundle",),
+    "SocketCAN health and rollback": tuple(rollback.CAN_SCENARIOS),
     "Harness controls": ("boot-wrong-reply", "boot-timeout", "missing-reboot", "incorrect-rollback",
                          "control-cut-too-early", "control-cut-too-late"),
     "Outside the reference fixture": ("network-interruption", "insufficient-storage"),
@@ -151,6 +162,9 @@ def run_trial(kind, name, qemu, artifacts, directory, record):
             application_health="healthy" if boot["result"] == "ok" else "unhealthy",
             persistent_data_integrity="verified" if name != "missing-reboot" else None,
         )
+        if "can" in boot:
+            record["observed_phase"] = "can-boot-health"
+            record["actual"] += f"; SocketCAN accepted {boot['can']['frames']} frames"
     else:
         install_failures.run_trial(qemu, artifacts, directory, name, record)
 
@@ -168,6 +182,16 @@ def reason_to_skip(name, kind, qemu, artifacts):
         if missing:
             return "skipped", (f"Missing {', '.join(missing)} in {artifacts}. "
                                "Run `firmware-test prepare` or select an existing fixture directory.")
+    if name in rollback.CAN_SCENARIOS:
+        layout = artifacts / "slot-evidence.json"
+        if layout.is_file():
+            try:
+                metadata = json.loads(layout.read_text())
+            except (OSError, ValueError) as error:
+                return "skipped", f"Cannot read fixture metadata: {error}"
+            if isinstance(metadata, dict) and metadata.get("socketcan_protocol") == 1:
+                return None
+        return "unsupported", "These fixtures predate virtual CAN. Prepare v0.4.0 or build from source."
     return None
 
 

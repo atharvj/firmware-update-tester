@@ -98,6 +98,138 @@
       ["evidence.bootloader_load_failure", "eq", true],
       ["evidence.boots.*.slot", "eq", ["A", "A"]],
       ["evidence.boots.1.linux_environment.BOOT_B_LEFT", "eq", "3"]
+    ],
+    "canSigned": [
+      ["observed_phase", "eq", "can-boot-health"],
+      ["evidence.signed_install", "eq", true]
+    ],
+    "canConfirmed": [
+      ["evidence.boots.1.can.result", "eq", "ok"],
+      ["evidence.boots.1.can.frames", "eq", 4],
+      ["evidence.boots.1.can.last_sequence", "eq", 1],
+      ["evidence.boots.1.can.elapsed_ms", "below", 1701],
+      ["evidence.boots.2.can.result", "eq", "ok"],
+      ["evidence.boots.2.can.frames", "eq", 4],
+      ["evidence.boots.2.can.last_sequence", "eq", 1],
+      ["evidence.boots.2.can.elapsed_ms", "below", 1701],
+      ["evidence.boots.3.can.result", "eq", "ok"],
+      ["evidence.boots.3.can.frames", "eq", 4],
+      ["evidence.boots.3.can.last_sequence", "eq", 1],
+      ["evidence.boots.3.can.elapsed_ms", "below", 1701]
+    ],
+    "canRecovered": [
+      ["evidence.boots.4.can.result", "eq", "ok"],
+      ["evidence.boots.4.can.frames", "eq", 4],
+      ["evidence.boots.4.can.last_sequence", "eq", 1],
+      ["evidence.boots.4.application_probe", "present", true]
+    ],
+    "canRejected": [
+      ["evidence.boots.1.can.result", "eq", "fail"],
+      ["evidence.boots.2.can.result", "eq", "fail"],
+      ["evidence.boots.3.can.result", "eq", "fail"]
+    ],
+    "canMissing": [
+      ["evidence.boots.1.can.reason", "eq", "can-startup-timeout"],
+      ["evidence.boots.1.can.frames", "eq", 0],
+      ["evidence.boots.1.can.elapsed_ms", "min", 600],
+      ["evidence.boots.1.can.elapsed_ms", "below", 1701],
+      ["evidence.boots.2.can.reason", "eq", "can-startup-timeout"],
+      ["evidence.boots.2.can.frames", "eq", 0],
+      ["evidence.boots.2.can.elapsed_ms", "min", 600],
+      ["evidence.boots.2.can.elapsed_ms", "below", 1701],
+      ["evidence.boots.3.can.reason", "eq", "can-startup-timeout"],
+      ["evidence.boots.3.can.frames", "eq", 0],
+      ["evidence.boots.3.can.elapsed_ms", "min", 600],
+      ["evidence.boots.3.can.elapsed_ms", "below", 1701]
+    ],
+    "canInvalid": [
+      ["evidence.boots.1.can.reason", "eq", "can-malformed"],
+      ["evidence.boots.1.can.frames", "eq", 0],
+      ["evidence.boots.1.can.elapsed_ms", "below", 601],
+      ["evidence.boots.2.can.reason", "eq", "can-malformed"],
+      ["evidence.boots.2.can.frames", "eq", 0],
+      ["evidence.boots.2.can.elapsed_ms", "below", 601],
+      ["evidence.boots.3.can.reason", "eq", "can-malformed"],
+      ["evidence.boots.3.can.frames", "eq", 0],
+      ["evidence.boots.3.can.elapsed_ms", "below", 601]
+    ],
+    "canDuplicate": [
+      ["evidence.boots.1.can.reason", "eq", "can-duplicate"],
+      ["evidence.boots.1.can.frames", "eq", 1],
+      ["evidence.boots.1.can.elapsed_ms", "min", 90],
+      ["evidence.boots.1.can.elapsed_ms", "below", 601],
+      ["evidence.boots.2.can.reason", "eq", "can-duplicate"],
+      ["evidence.boots.2.can.frames", "eq", 1],
+      ["evidence.boots.2.can.elapsed_ms", "min", 90],
+      ["evidence.boots.2.can.elapsed_ms", "below", 601],
+      ["evidence.boots.3.can.reason", "eq", "can-duplicate"],
+      ["evidence.boots.3.can.frames", "eq", 1],
+      ["evidence.boots.3.can.elapsed_ms", "min", 90],
+      ["evidence.boots.3.can.elapsed_ms", "below", 601]
+    ],
+    "canOutOfOrder": [
+      ["evidence.boots.1.can.reason", "eq", "can-out-of-order"],
+      ["evidence.boots.1.can.frames", "eq", 1],
+      ["evidence.boots.1.can.elapsed_ms", "min", 90],
+      ["evidence.boots.1.can.elapsed_ms", "below", 601],
+      ["evidence.boots.2.can.reason", "eq", "can-out-of-order"],
+      ["evidence.boots.2.can.frames", "eq", 1],
+      ["evidence.boots.2.can.elapsed_ms", "min", 90],
+      ["evidence.boots.2.can.elapsed_ms", "below", 601],
+      ["evidence.boots.3.can.reason", "eq", "can-out-of-order"],
+      ["evidence.boots.3.can.frames", "eq", 1],
+      ["evidence.boots.3.can.elapsed_ms", "min", 90],
+      ["evidence.boots.3.can.elapsed_ms", "below", 601]
+    ],
+    "canDelayed": [
+      ["evidence.boots.1.can.reason", "eq", "can-gap-timeout"],
+      ["evidence.boots.1.can.frames", "eq", 1],
+      ["evidence.boots.1.can.elapsed_ms", "min", 300],
+      ["evidence.boots.1.can.elapsed_ms", "below", 901],
+      ["evidence.boots.2.can.reason", "eq", "can-gap-timeout"],
+      ["evidence.boots.2.can.frames", "eq", 1],
+      ["evidence.boots.2.can.elapsed_ms", "min", 300],
+      ["evidence.boots.2.can.elapsed_ms", "below", 901],
+      ["evidence.boots.3.can.reason", "eq", "can-gap-timeout"],
+      ["evidence.boots.3.can.frames", "eq", 1],
+      ["evidence.boots.3.can.elapsed_ms", "min", 300],
+      ["evidence.boots.3.can.elapsed_ms", "below", 901]
+    ],
+    "canUnhealthy": [
+      ["evidence.boots.1.can.reason", "eq", "can-unhealthy"],
+      ["evidence.boots.1.can.frames", "eq", 0],
+      ["evidence.boots.1.can.elapsed_ms", "below", 601],
+      ["evidence.boots.2.can.reason", "eq", "can-unhealthy"],
+      ["evidence.boots.2.can.frames", "eq", 0],
+      ["evidence.boots.2.can.elapsed_ms", "below", 601],
+      ["evidence.boots.3.can.reason", "eq", "can-unhealthy"],
+      ["evidence.boots.3.can.frames", "eq", 0],
+      ["evidence.boots.3.can.elapsed_ms", "below", 601]
+    ],
+    "canOtherId": [
+      ["evidence.boots.1.can.reason", "eq", "can-startup-timeout"],
+      ["evidence.boots.1.can.frames", "eq", 0],
+      ["evidence.boots.1.can.elapsed_ms", "min", 600],
+      ["evidence.boots.1.can.elapsed_ms", "below", 1701],
+      ["evidence.boots.2.can.reason", "eq", "can-startup-timeout"],
+      ["evidence.boots.2.can.frames", "eq", 0],
+      ["evidence.boots.2.can.elapsed_ms", "min", 600],
+      ["evidence.boots.2.can.elapsed_ms", "below", 1701],
+      ["evidence.boots.3.can.reason", "eq", "can-startup-timeout"],
+      ["evidence.boots.3.can.frames", "eq", 0],
+      ["evidence.boots.3.can.elapsed_ms", "min", 600],
+      ["evidence.boots.3.can.elapsed_ms", "below", 1701]
+    ],
+    "canShortFrame": [
+      ["evidence.boots.1.can.reason", "eq", "can-malformed"],
+      ["evidence.boots.1.can.frames", "eq", 0],
+      ["evidence.boots.1.can.elapsed_ms", "below", 601],
+      ["evidence.boots.2.can.reason", "eq", "can-malformed"],
+      ["evidence.boots.2.can.frames", "eq", 0],
+      ["evidence.boots.2.can.elapsed_ms", "below", 601],
+      ["evidence.boots.3.can.reason", "eq", "can-malformed"],
+      ["evidence.boots.3.can.frames", "eq", 0],
+      ["evidence.boots.3.can.elapsed_ms", "below", 601]
     ]
   },
   "procedures": {
@@ -144,6 +276,42 @@
     "MissingKernel": {
       "scenario": "missing-slot-kernel",
       "requirements": {"FUT-010": ["healthyA", "kernelFault"], "FUT-008": ["data"]}
+    },
+    "CanHealthy": {
+      "scenario": "can-healthy",
+      "requirements": {"FUT-012": ["healthyB", "confirmed", "canSigned", "canConfirmed"]}
+    },
+    "CanMissing": {
+      "scenario": "can-missing",
+      "requirements": {"FUT-013": ["canSigned", "canRejected", "canMissing"], "FUT-014": ["healthyA", "retries", "data", "canRecovered"]}
+    },
+    "CanInvalid": {
+      "scenario": "can-invalid",
+      "requirements": {"FUT-013": ["canSigned", "canRejected", "canInvalid"], "FUT-014": ["healthyA", "retries", "data", "canRecovered"]}
+    },
+    "CanDuplicate": {
+      "scenario": "can-duplicate",
+      "requirements": {"FUT-013": ["canSigned", "canRejected", "canDuplicate"], "FUT-014": ["healthyA", "retries", "data", "canRecovered"]}
+    },
+    "CanOutOfOrder": {
+      "scenario": "can-out-of-order",
+      "requirements": {"FUT-013": ["canSigned", "canRejected", "canOutOfOrder"], "FUT-014": ["healthyA", "retries", "data", "canRecovered"]}
+    },
+    "CanDelayed": {
+      "scenario": "can-delayed",
+      "requirements": {"FUT-013": ["canSigned", "canRejected", "canDelayed"], "FUT-014": ["healthyA", "retries", "data", "canRecovered"]}
+    },
+    "CanUnhealthy": {
+      "scenario": "can-unhealthy",
+      "requirements": {"FUT-013": ["canSigned", "canRejected", "canUnhealthy"], "FUT-014": ["healthyA", "retries", "data", "canRecovered"]}
+    },
+    "CanOtherId": {
+      "scenario": "can-other-id",
+      "requirements": {"FUT-013": ["canSigned", "canRejected", "canOtherId"], "FUT-014": ["healthyA", "retries", "data", "canRecovered"]}
+    },
+    "CanShortFrame": {
+      "scenario": "can-short-frame",
+      "requirements": {"FUT-013": ["canSigned", "canRejected", "canShortFrame"], "FUT-014": ["healthyA", "retries", "data", "canRecovered"]}
     }
   }
 }

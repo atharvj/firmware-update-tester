@@ -88,12 +88,12 @@ def test_html_shows_trace_and_escapes_untrusted_evidence(trace_catalog):
 @pytest.mark.skipif(not MODEL_TOOL_AVAILABLE, reason="run scripts/fetch-sysml.sh to exercise OpenSysML")
 def test_native_validator_and_missing_model_links(tmp_path):
     mapping = mbse.catalog(DESCRIPTIONS)
-    assert len(mapping["requirements"]) == 11
+    assert len(mapping["requirements"]) == 14
     assert mapping["deferred"].keys() == {"FUT-011"}
     assert mapping["requirements"]["FUT-010"]["components"] == ["bench.qemu.bootloader"]
     model = tmp_path / "changed.sysml"
     original = mbse.MODEL.read_text()
-    model.write_text(original.replace("FUT-011", "FUT-012"))
+    model.write_text(original.replace("FUT-011", "FUT-999"))
     with pytest.raises(ValueError, match="Missing modeled requirements: FUT-011"):
         mbse.catalog(DESCRIPTIONS, model=model)
     model.write_text(original.replace("port def Serial;", "port def Serial syntax-error;"))

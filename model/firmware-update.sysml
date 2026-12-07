@@ -6,6 +6,7 @@ package FirmwareUpdate {
     port def BlockDevice;
     port def BootState;
     port def LocalSocket;
+    port def CanFrames;
 
     part bench {
         part controller {
@@ -54,12 +55,24 @@ package FirmwareUpdate {
                 doc /* The C service checks identity, storage and a live application reply before RAUC mark-good. */
                 port storage: BlockDevice;
                 port appProbe: LocalSocket;
+                port canInput: ~CanFrames;
                 port confirm: BootState;
             }
             part application {
                 doc /* The C test application answers a fresh challenge over a local Unix socket. */
                 port heartbeat: ~LocalSocket;
             }
+            part virtualCan {
+                doc /* Linux vcan0 carries classical CAN datagrams within the guest via SocketCAN. */
+                port publisher: ~CanFrames;
+                port subscriber: CanFrames;
+            }
+            part telemetryPeer {
+                doc /* The C peer publishes periodic sensor data, sequence and explicit health status. */
+                port messages: CanFrames;
+            }
+            connection canTransmit connect telemetryPeer.messages to virtualCan.publisher;
+            connection canReceive connect virtualCan.subscriber to healthService.canInput;
             connection activateSlot connect installer.activation to flash.linux;
             connection selectSlot connect bootloader.policy to flash.firmware;
             connection loadA connect bootloader.rootA to slotA.boot;
@@ -82,6 +95,8 @@ package FirmwareUpdate {
     item def StartCandidate;
     item def BootConfirmed;
     item def HealthRejected;
+    item def CanRequired;
+    item def CanRejected;
     item def AttemptsRemain;
     item def AttemptsExhausted;
     item def KernelUnavailable;
@@ -100,6 +115,7 @@ package FirmwareUpdate {
         state interrupted;
         state bPending;
         state checkingB;
+        state checkingCan;
         state healthyB;
         state retryingB;
         state fallingBack;
@@ -119,6 +135,9 @@ package FirmwareUpdate {
         transition selectB first bPending accept StartCandidate then checkingB;
         transition missingKernel first bPending accept KernelUnavailable then fallingBack;
         transition markGood first checkingB accept BootConfirmed then healthyB;
+        transition checkCan first checkingB accept CanRequired then checkingCan;
+        transition confirmCan first checkingCan accept BootConfirmed then healthyB;
+        transition rejectCan first checkingCan accept CanRejected then retryingB;
         transition badHealth first checkingB accept HealthRejected then retryingB;
         transition retry first retryingB accept AttemptsRemain then checkingB;
         transition exhaust first retryingB accept AttemptsExhausted then fallingBack;
@@ -183,6 +202,28 @@ package FirmwareUpdate {
         require constraint { resetDelaySeconds <= 60.0 }
     }
 
+    requirement <'FUT-012'> validCanConfirmation {
+        doc /* With CAN enabled, each confirmed candidate boot shall accept four fresh, consecutive healthy frames including sequence wrap. */
+        attribute healthyFrames: Integer;
+        require constraint { healthyFrames == 4 }
+    }
+    requirement <'FUT-013'> rejectCanFault {
+        doc /* A silent, delayed, malformed, duplicate, out-of-order or unhealthy peer shall prevent RAUC confirmation within 1700 ms of the gate starting. Unrelated CAN identifiers shall not count. */
+        attribute gateDelayMilliseconds: Integer;
+        require constraint { gateDelayMilliseconds <= 1700 }
+    }
+    requirement <'FUT-014'> recoverCanAfterRollback {
+        doc /* After three failed CAN gates on B, U-Boot shall select A, which shall verify CAN and application health and preserve DATA. */
+        attribute failedBoots: Integer;
+        require constraint { failedBoots == 3 }
+    }
+
+    satisfy validCanConfirmation by bench.qemu.healthService;
+    satisfy validCanConfirmation by bench.qemu.virtualCan;
+    satisfy rejectCanFault by bench.qemu.healthService;
+    satisfy recoverCanAfterRollback by bench.qemu.bootloader;
+    satisfy recoverCanAfterRollback by bench.qemu.healthService;
+    satisfy recoverCanAfterRollback by bench.qemu.persistentData;
     satisfy trustedActivation by bench.qemu.installer;
     satisfy trustedActivation by bench.qemu.bootloader;
     satisfy untrustedSigner by bench.qemu.installer;
@@ -242,6 +283,43 @@ package FirmwareUpdate {
     verification MissingKernel {
         subject tested;
         objective { verify unavailableKernel; verify dataPersistence; }
+    }
+
+    verification CanHealthy {
+        subject tested;
+        objective { verify validCanConfirmation; }
+    }
+    verification CanMissing {
+        subject tested;
+        objective { verify rejectCanFault; verify recoverCanAfterRollback; }
+    }
+    verification CanInvalid {
+        subject tested;
+        objective { verify rejectCanFault; verify recoverCanAfterRollback; }
+    }
+    verification CanDuplicate {
+        subject tested;
+        objective { verify rejectCanFault; verify recoverCanAfterRollback; }
+    }
+    verification CanOutOfOrder {
+        subject tested;
+        objective { verify rejectCanFault; verify recoverCanAfterRollback; }
+    }
+    verification CanDelayed {
+        subject tested;
+        objective { verify rejectCanFault; verify recoverCanAfterRollback; }
+    }
+    verification CanUnhealthy {
+        subject tested;
+        objective { verify rejectCanFault; verify recoverCanAfterRollback; }
+    }
+    verification CanOtherId {
+        subject tested;
+        objective { verify rejectCanFault; verify recoverCanAfterRollback; }
+    }
+    verification CanShortFrame {
+        subject tested;
+        objective { verify rejectCanFault; verify recoverCanAfterRollback; }
     }
 
     view architecture {
